@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".LockeeApp"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MyApplication"
+        tools:targetApi="31">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.MyApplication">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".ui.screens.profile.ProfileManagerActivity" />
+        <activity android:name=".ui.screens.menu.MenuActivity" />
+        <activity android:name=".ui.screens.settings.SettingsActivity" />
+        <activity android:name=".ui.screens.about.AboutActivity" />
+        <activity android:name=".ui.screens.terms.TermsAndConditionsActivity" />
+        <activity android:name=".ui.screens.resetpin.ResetPinActivity" />
+        <activity android:name=".ui.screens.activitylogs.ActivityLogsActivity" />
+
+        <activity
+            android:name=".LockScreenActivity"
+            android:exported="true"
+            android:label="Lock Screen"
+            android:launchMode="singleInstance"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.MyApplication" />
+
+        <activity
+            android:name=".AppListActivity"
+            android:exported="false"
+            android:label="Select Apps"
+            android:theme="@style/Theme.MyApplication" />
+
+        <service
+            android:name=".AppLockService"
+            android:exported="false"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/app_lock_service_config" />
+        </service>
+
+        <service
+            android:name=".AppInfoProtectorService"
+            android:label="@string/app_protector_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+    </application>
+
+</manifest>
