@@ -39,6 +39,7 @@
         <activity android:name=".ui.screens.terms.TermsAndConditionsActivity" />
         <activity android:name=".ui.screens.resetpin.ResetPinActivity" />
         <activity android:name=".ui.screens.activitylogs.ActivityLogsActivity" />
+        <activity android:name=".ui.screens.notifications.NotificationsActivity" />
 
         <activity
             android:name=".LockScreenActivity"

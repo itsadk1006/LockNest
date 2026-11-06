@@ -14,6 +14,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,6 +38,14 @@ import com.lockee.myapplication.security.PinManager
 import com.lockee.myapplication.security.ProfileManager
 import com.lockee.myapplication.security.RateLimitManager
 import com.lockee.myapplication.security.model.ActivityLogEntry
+import com.lockee.myapplication.ui.components.AuthGradientContainer
+import com.lockee.myapplication.ui.components.CustomButton
+import com.lockee.myapplication.ui.components.PinDots
+import com.lockee.myapplication.ui.components.PinKeypad
+import com.lockee.myapplication.ui.screens.auth.LockoutScreen
+import com.lockee.myapplication.ui.theme.ButtonBlue
+import com.lockee.myapplication.ui.theme.LockeePrimaryBlue
+import com.lockee.myapplication.ui.theme.LockeeRed
 import kotlinx.coroutines.delay
 import java.util.concurrent.Executor
 
@@ -237,11 +248,7 @@ fun LockScreenUI(
         }
     }
 
-    val gradientBrush = Brush.radialGradient(
-        colors = listOf(Color(0xFF3700FF), Color(0xFF001D43)),
-        center = androidx.compose.ui.geometry.Offset.Zero,
-        radius = 1000f
-    )
+
 
     val appIcon = remember(lockedAppPackage) {
         try {
@@ -251,176 +258,207 @@ fun LockScreenUI(
         }
     }
 
-    Box(
-        modifier = Modifier.fillMaxSize().background(gradientBrush),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+    if (adminMode && isLockedOut) {
+        LockoutScreen(
+            onLockoutExpired = {
+                lockoutTimeRemaining = 0L
+                enteredPin = ""
+                showError = false
+            },
+            onEmergencyBiometric = { onRequestBiometric() }
+        )
+        return
+    }
+
+    AuthGradientContainer {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
         ) {
-
-            if (adminMode) {
-
-                Image(
-                    painter = painterResource(id = R.drawable.lockee_logo),
-                    contentDescription = "App Logo",
-                    modifier = Modifier.size(80.dp)
-                )
-
-                if (isLockedOut) {
-                    Text(
-                        text = "Too many attempts",
-                        color = Color.Red,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Try again in ${lockoutTimeRemaining / 1000}s",
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 16.sp
-                    )
-                } else {
-                    Text(
-                        text = if (isPinSet) "Enter Passcode" else "Set New Passcode",
-                        color = Color.White,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                if (!isLockedOut) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        repeat(6) { index ->
-                            val filled = index < enteredPin.length
-                            Box(modifier = Modifier.size(18.dp).clip(CircleShape)
-                                .background(if (filled) Color.White else Color.White.copy(alpha = 0.3f)))
-                        }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (adminMode) {
+                    // Lock icon inside circular translucent container
+                    Box(
+                        modifier = Modifier
+                            .size(76.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Master Lock",
+                            tint = Color.White,
+                            modifier = Modifier.size(38.dp)
+                        )
                     }
-                }
 
-                if (showError && !isLockedOut) {
-                    Text("Incorrect Passcode", color = Color.Red, fontSize = 14.sp)
-                }
+                    // Header title & subtitle
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (isLockedOut) "Too many attempts" else if (isPinSet) "Enter Passcode" else "Set Master PIN",
+                            color = if (isLockedOut) LockeeRed else Color.White,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isLockedOut) {
+                                "Try again in ${lockoutTimeRemaining / 1000}s"
+                            } else {
+                                "Enter your 6-digit PIN to continue"
+                            },
+                            color = Color.White.copy(alpha = 0.8f),
+                            fontSize = 14.sp
+                        )
+                    }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                    // Six PIN indicator dots
+                    if (!isLockedOut) {
+                        PinDots(
+                            pinLength = enteredPin.length,
+                            maxDigits = 6,
+                            isError = showError,
+                            filledColor = Color.White,
+                            unfilledColor = Color.White.copy(alpha = 0.35f)
+                        )
+                    }
 
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    val digits = listOf(
-                        listOf("1", "2", "3"), listOf("4", "5", "6"),
-                        listOf("7", "8", "9"), listOf("", "0", "←")
-                    )
+                    // Error text
+                    if (showError && !isLockedOut) {
+                        Text(
+                            text = "Incorrect PIN. Please try again.",
+                            color = LockeeRed,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
 
-                    digits.forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                            row.forEach { key ->
-                                if (key == "") Spacer(modifier = Modifier.size(70.dp))
-                                else if (key == "←") {
-                                    Box(modifier = Modifier.size(70.dp).clip(CircleShape)
-                                        .background(if (isLockedOut) Color.Gray else Color(0x336AA141))
-                                        .clickable(enabled = !isLockedOut) {
-                                            if (enteredPin.isNotEmpty()) enteredPin = enteredPin.dropLast(1)
-                                        }, contentAlignment = Alignment.Center) {
-                                        Text("⌫", color = Color.White, fontSize = 26.sp)
-                                    }
-                                } else {
-                                    Box(modifier = Modifier.size(70.dp).clip(CircleShape)
-                                        .background(if (isLockedOut) Color.Gray else Color(0xFF6AA141))
-                                        .clickable(enabled = !isLockedOut) {
-                                            if (enteredPin.length < 6) enteredPin += key
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                                            if (enteredPin.length == 6) {
-                                                if (isPinSet) {
-                                                    if (PinManager.verifyPin(context, enteredPin)) {
-                                                        RateLimitManager.reset(context)
-                                                        onUnlock()
-                                                    } else {
-                                                        onWrongPin()
-                                                        enteredPin = ""
-                                                        showError = true
-                                                        RateLimitManager.incrementFailedAttempt(context)
-                                                        lockoutTimeRemaining = RateLimitManager.getRemainingLockoutTime(context)
-                                                    }
-                                                } else {
-                                                    PinManager.savePin(context, enteredPin)
-                                                    RateLimitManager.reset(context)
-                                                    onUnlock()
-                                                }
-                                            }
-                                        }, contentAlignment = Alignment.Center) {
-                                        Text(key, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Medium)
+                    // Numeric keypad with backspace and biometric shortcut
+                    PinKeypad(
+                        onDigitClick = { digit ->
+                            if (enteredPin.length < 6) {
+                                enteredPin += digit
+                                showError = false
+
+                                if (enteredPin.length == 6) {
+                                    if (isPinSet) {
+                                        if (PinManager.verifyPin(context, enteredPin)) {
+                                            RateLimitManager.reset(context)
+                                            onUnlock()
+                                        } else {
+                                            onWrongPin()
+                                            enteredPin = ""
+                                            showError = true
+                                            RateLimitManager.incrementFailedAttempt(context)
+                                            lockoutTimeRemaining = RateLimitManager.getRemainingLockoutTime(context)
+                                        }
+                                    } else {
+                                        PinManager.savePin(context, enteredPin)
+                                        RateLimitManager.reset(context)
+                                        onUnlock()
                                     }
                                 }
                             }
-                        }
-                    }
-                }
+                        },
+                        onDeleteClick = {
+                            if (enteredPin.isNotEmpty()) {
+                                enteredPin = enteredPin.dropLast(1)
+                                showError = false
+                            }
+                        },
+                        onExtraActionClick = if (isPinSet && !isLockedOut) { { onRequestBiometric() } } else null,
+                        extraActionIcon = if (isPinSet && !isLockedOut) Icons.Default.Fingerprint else null,
+                        isEnabled = !isLockedOut,
+                        keyColor = Color(0x33FFFFFF),
+                        textColor = Color.White
+                    )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
 
-                if (isPinSet && !isLockedOut) {
-                    TextButton(onClick = { onRequestBiometric() }) {
-                        Text(
-                            text = "Forgot PIN?",
-                            color = Color.White.copy(alpha = 0.7f),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-            } else {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(0.85f).wrapContentHeight().padding(16.dp),
-                    color = Color.White.copy(alpha = 0.07f),
-                    shape = MaterialTheme.shapes.large,
-                    tonalElevation = 6.dp
-                ) {
-                    Column(
-                        modifier = Modifier.padding(vertical = 32.dp, horizontal = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        appIcon?.let {
-                            Image(
-                                painter = rememberDrawablePainter(drawable = it),
-                                contentDescription = null,
-                                modifier = Modifier.size(80.dp).clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.2f)).padding(10.dp)
+                    if (isPinSet && !isLockedOut) {
+                        TextButton(onClick = { onRequestBiometric() }) {
+                            Text(
+                                text = "Forgot PIN?",
+                                color = Color.White.copy(alpha = 0.8f),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
+                    }
 
-                        Spacer(modifier = Modifier.height(20.dp))
-                        Text("Oops!", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6AA141))
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            "Sorry, you are not allowed to access this app",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 15.sp,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(28.dp))
-
-                        Button(
-                            onClick = onExit,
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6AA141)),
-                            shape = CircleShape
+                } else {
+                    // Barrier Mode
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth(0.9f)
+                            .wrapContentHeight()
+                            .padding(8.dp),
+                        color = Color.White.copy(alpha = 0.12f),
+                        shape = MaterialTheme.shapes.large,
+                        tonalElevation = 6.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 32.dp, horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text("Go Back", fontSize = 17.sp, color = Color.White)
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        Text(
-                            text = "Are you admin?",
-                            fontSize = 14.sp,
-                            color = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.clickable {
-                                adminMode = true
+                            appIcon?.let {
+                                Image(
+                                    painter = rememberDrawablePainter(drawable = it),
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(80.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.2f))
+                                        .padding(10.dp)
+                                )
                             }
-                        )
+
+                            Spacer(modifier = Modifier.height(20.dp))
+                            Text(
+                                text = "Oops!",
+                                fontSize = 32.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Sorry, you are not allowed to access this app",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 15.sp,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Spacer(modifier = Modifier.height(28.dp))
+
+                            CustomButton(
+                                text = "Go Back",
+                                onClick = onExit,
+                                containerColor = LockeePrimaryBlue,
+                                contentColor = Color.White
+                            )
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            Text(
+                                text = "Are you admin?",
+                                fontSize = 14.sp,
+                                color = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.clickable {
+                                    adminMode = true
+                                }
+                            )
+                        }
                     }
                 }
             }

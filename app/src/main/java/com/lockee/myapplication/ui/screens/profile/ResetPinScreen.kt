@@ -1,221 +1,338 @@
 package com.lockee.myapplication.ui.screens.resetpin
 
-import android.app.Activity
 import android.content.Intent
-import androidx.compose.foundation.Image
+import android.widget.Toast
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lockee.myapplication.R
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import com.lockee.myapplication.security.PinManager
+import com.lockee.myapplication.ui.components.AuthGradientContainer
+import com.lockee.myapplication.ui.components.CustomButton
+import com.lockee.myapplication.ui.components.PinDots
+import com.lockee.myapplication.ui.components.PinKeypad
 import com.lockee.myapplication.ui.screens.settings.SettingsActivity
+import com.lockee.myapplication.ui.theme.ButtonBlue
+import com.lockee.myapplication.ui.theme.LockeePrimaryBlue
+import com.lockee.myapplication.ui.theme.LockeeRed
 
+/**
+ * PIN reset and recovery screen.
+ * Reuses PinDots and PinKeypad.
+ * Implements the approved recovery flow using the phone's device credential through BiometricPrompt.
+ * Only allows PIN reset after successful verification.
+ */
 @Composable
-fun ResetPinScreen(activity: Activity) {
-    var step by remember { mutableStateOf(1) }
+fun ResetPinScreen(
+    activity: FragmentActivity,
+    isRecoveryFlow: Boolean = false
+) {
+    // Steps:
+    // Step 0: Recovery required (Biometric/Device credential prompt)
+    // Step 1: Enter Current Passcode (Normal change PIN flow)
+    // Step 2: Enter New Passcode
+    // Step 3: Re-enter Passcode (Confirmation)
+    var step by remember { mutableStateOf(if (isRecoveryFlow) 0 else 1) }
     var enteredPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
-    var showDialog by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("") }
+    var showSuccessDialog by remember { mutableStateOf(false) }
 
-    val gradientBrush = Brush.radialGradient(
-        colors = listOf(Color(0xFF3700FF), Color(0xFF001D43)),
-        radius = 1000f
-    )
+    val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    val biometricManager = remember { BiometricManager.from(activity) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(gradientBrush),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+    val launchBiometricVerification = {
+        val canAuth = biometricManager.canAuthenticate(authenticators)
+        if (canAuth == BiometricManager.BIOMETRIC_SUCCESS) {
+            val executor = ContextCompat.getMainExecutor(activity)
+            val prompt = BiometricPrompt(
+                activity,
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        super.onAuthenticationSucceeded(result)
+                        // Verification successful: permit advancing to PIN creation
+                        step = 2
+                        enteredPin = ""
+                        showError = false
+                        errorMessage = ""
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        super.onAuthenticationError(errorCode, errString)
+                        if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                            errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                        ) {
+                            showError = true
+                            errorMessage = errString.toString()
+                        }
+                    }
+
+                    override fun onAuthenticationFailed() {
+                        super.onAuthenticationFailed()
+                        showError = true
+                        errorMessage = "Authentication failed. Please try again."
+                    }
+                }
+            )
+
+            val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Verify Identity")
+                .setSubtitle("Confirm device credentials or biometrics to reset your PIN")
+                .setAllowedAuthenticators(authenticators)
+                .build()
+
+            try {
+                prompt.authenticate(promptInfo)
+            } catch (e: Exception) {
+                showError = true
+                errorMessage = "Unable to launch authentication prompt."
+            }
+        } else {
+            showError = true
+            errorMessage = "Device biometrics or credentials not configured on this device."
+        }
+    }
+
+    // If starting in recovery flow, trigger biometric prompt on mount
+    LaunchedEffect(isRecoveryFlow) {
+        if (isRecoveryFlow) {
+            launchBiometricVerification()
+        }
+    }
+
+    AuthGradientContainer {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.lockee_logo),
-                contentDescription = "App Logo",
-                modifier = Modifier.size(96.dp)
-            )
-
-            Text(
-                text = when (step) {
-                    1 -> "Enter Current Passcode"
-                    2 -> "Enter New Passcode"
-                    else -> "Re-enter Passcode"
-                },
-                color = Color.White,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                repeat(6) { index ->
-                    val filled = index < enteredPin.length
-                    Box(
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .background(if (filled) Color.White else Color.White.copy(alpha = 0.3f))
+                // Circular icon
+                Box(
+                    modifier = Modifier
+                        .size(76.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = when (step) {
+                            0 -> Icons.Default.Security
+                            1 -> Icons.Default.Lock
+                            else -> Icons.Default.LockReset
+                        },
+                        contentDescription = "Reset PIN",
+                        tint = Color.White,
+                        modifier = Modifier.size(38.dp)
                     )
                 }
-            }
 
-            if (showError) {
-                Text(
-                    text = when (step) {
-                        1 -> "Incorrect current PIN"
-                        3 -> "PINs do not match"
-                        else -> ""
-                    },
-                    color = Color.Red,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
+                // Title & Subtitle
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = when (step) {
+                            0 -> "Verify Identity"
+                            1 -> "Enter Current PIN"
+                            2 -> "Enter New PIN"
+                            else -> "Confirm New PIN"
+                        },
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
+                    )
 
-            Spacer(modifier = Modifier.height(24.dp))
+                    Text(
+                        text = when (step) {
+                            0 -> "Authenticate using device biometrics or lock screen credentials"
+                            1 -> "Verify your current master PIN before setting a new one"
+                            2 -> "Enter your new 6-digit PIN"
+                            else -> "Re-enter your new 6-digit PIN to confirm"
+                        },
+                        color = Color.White.copy(alpha = 0.8f),
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                val digits = listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9"),
-                    listOf("", "0", "←")
-                )
+                if (step == 0) {
+                    // Recovery step: requires biometric or device credential
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                digits.forEach { row ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(32.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        row.forEach { key ->
-                            when (key) {
-                                "" -> Spacer(modifier = Modifier.size(70.dp))
-                                "←" -> {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(70.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0x336AA141))
-                                            .clickable {
-                                                if (enteredPin.isNotEmpty()) {
-                                                    enteredPin = enteredPin.dropLast(1)
-                                                }
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text("⌫", color = Color.White, fontSize = 26.sp)
-                                    }
-                                }
+                    CustomButton(
+                        text = "Verify with Biometrics / Credentials",
+                        onClick = launchBiometricVerification,
+                        leadingIcon = Icons.Default.Fingerprint,
+                        containerColor = LockeePrimaryBlue,
+                        contentColor = Color.White
+                    )
 
-                                else -> {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(70.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF6AA141))
-                                            .clickable {
-                                                if (enteredPin.length < 6) {
-                                                    enteredPin += key
-                                                }
+                    if (showError) {
+                        Text(
+                            text = errorMessage,
+                            color = LockeeRed,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center
+                        )
+                    }
 
-                                                if (enteredPin.length == 6) {
-                                                    when (step) {
-                                                        1 -> {
-                                                            if (PinManager.verifyPin(activity, enteredPin)) {
-                                                                step = 2
-                                                                enteredPin = ""
-                                                                showError = false
-                                                            } else {
-                                                                showError = true
-                                                                enteredPin = ""
-                                                            }
-                                                        }
+                    TextButton(onClick = { activity.finish() }) {
+                        Text("Cancel", color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp)
+                    }
 
-                                                        2 -> {
-                                                            newPin = enteredPin
-                                                            enteredPin = ""
-                                                            step = 3
-                                                            showError = false
-                                                        }
+                } else {
+                    // PIN Entry Steps (1, 2, 3)
+                    PinDots(
+                        pinLength = enteredPin.length,
+                        maxDigits = 6,
+                        isError = showError,
+                        filledColor = Color.White,
+                        unfilledColor = Color.White.copy(alpha = 0.35f)
+                    )
 
-                                                        3 -> {
-                                                            if (enteredPin == newPin) {
-                                                                PinManager.savePin(activity, newPin)
-                                                                showDialog = true
-                                                            } else {
-                                                                showError = true
-                                                                enteredPin = ""
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = key,
-                                            color = Color.White,
-                                            fontSize = 26.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
+                    if (showError) {
+                        Text(
+                            text = errorMessage,
+                            color = LockeeRed,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(18.dp))
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Reusable Keypad
+                    PinKeypad(
+                        onDigitClick = { digit ->
+                            if (enteredPin.length < 6) {
+                                enteredPin += digit
+                                showError = false
+                                errorMessage = ""
+
+                                if (enteredPin.length == 6) {
+                                    when (step) {
+                                        1 -> {
+                                            if (PinManager.verifyPin(activity, enteredPin)) {
+                                                step = 2
+                                                enteredPin = ""
+                                                showError = false
+                                            } else {
+                                                showError = true
+                                                errorMessage = "Incorrect current PIN. Please try again."
+                                                enteredPin = ""
+                                            }
+                                        }
+
+                                        2 -> {
+                                            newPin = enteredPin
+                                            enteredPin = ""
+                                            step = 3
+                                            showError = false
+                                        }
+
+                                        3 -> {
+                                            if (enteredPin == newPin) {
+                                                PinManager.savePin(activity, newPin)
+                                                showSuccessDialog = true
+                                            } else {
+                                                showError = true
+                                                errorMessage = "PINs do not match. Please re-enter."
+                                                enteredPin = ""
+                                                step = 2
+                                                newPin = ""
+                                            }
+                                        }
                                     }
                                 }
                             }
+                        },
+                        onDeleteClick = {
+                            if (enteredPin.isNotEmpty()) {
+                                enteredPin = enteredPin.dropLast(1)
+                                showError = false
+                                errorMessage = ""
+                            }
+                        },
+                        onExtraActionClick = if (step == 1) { { launchBiometricVerification() } } else null,
+                        extraActionIcon = if (step == 1) Icons.Default.Fingerprint else null,
+                        isEnabled = true,
+                        keyColor = Color(0x33FFFFFF),
+                        textColor = Color.White
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    if (step == 1) {
+                        TextButton(onClick = launchBiometricVerification) {
+                            Text(
+                                text = "Forgot PIN? Verify with phone credentials",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
             }
         }
 
-        if (showDialog) {
+        if (showSuccessDialog) {
             SuccessDialog(activity) {
-                showDialog = false
+                showSuccessDialog = false
             }
         }
     }
 }
 
 @Composable
-fun SuccessDialog(activity: Activity, onDismiss: () -> Unit) {
+fun SuccessDialog(activity: FragmentActivity, onDismiss: () -> Unit) {
     AlertDialog(
-        onDismissRequest = { onDismiss() },
+        onDismissRequest = onDismiss,
         title = {
             Text(
-                "PIN Reset Successful",
-                fontSize = 22.sp,
+                text = "PIN Updated Successfully",
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF2C490F)
+                color = Color.White
             )
         },
         text = {
             Text(
-                "Your PIN has been successfully updated.",
-                fontSize = 16.sp,
-                color = Color.Black
+                text = "Your master PIN has been safely updated and encrypted. Use your new PIN for future unlocks.",
+                fontSize = 15.sp,
+                color = Color.White.copy(alpha = 0.85f)
             )
         },
         confirmButton = {
@@ -226,11 +343,13 @@ fun SuccessDialog(activity: Activity, onDismiss: () -> Unit) {
                     activity.finish()
                     onDismiss()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2C490F))
+                colors = ButtonDefaults.buttonColors(containerColor = ButtonBlue),
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Text("OK", color = Color.White)
+                Text("Done", color = Color.White, fontWeight = FontWeight.SemiBold)
             }
         },
-        containerColor = Color(0xFFC3E0A6)
+        containerColor = Color(0xFF131F38),
+        shape = RoundedCornerShape(20.dp)
     )
 }

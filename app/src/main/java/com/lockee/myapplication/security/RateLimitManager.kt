@@ -40,6 +40,13 @@ object RateLimitManager {
         return getRemainingLockoutTime(context) > 0
     }
 
+    fun getMaxAttempts(): Int = MAX_ATTEMPTS
+
+    fun getFailedAttempts(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getInt(KEY_FAILED_ATTEMPTS, 0)
+    }
+
     fun getRemainingLockoutTime(context: Context): Long {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lockoutEnd = prefs.getLong(KEY_LOCKOUT_END_TIMESTAMP, 0L)
