@@ -1,6 +1,5 @@
 package com.lockee.myapplication.ui.screens.profile
 
-import ProfileCard
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
@@ -9,6 +8,7 @@ import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,9 +37,13 @@ import androidx.lifecycle.lifecycleScope
 import com.lockee.myapplication.AppListActivity
 import com.lockee.myapplication.AppLockService
 import com.lockee.myapplication.R
+import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.ProfileManager
+import com.lockee.myapplication.security.model.ActivityLogEntry
 import com.lockee.myapplication.security.model.LockedApp
 import com.lockee.myapplication.security.model.Profile
+import com.lockee.myapplication.ui.components.CircularPatternBackground
+import com.lockee.myapplication.ui.components.ProfileCard
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -53,7 +58,6 @@ fun ProfileScreen() {
     val context = LocalContext.current
     val pm = context.packageManager
     val isDark = com.lockee.myapplication.ui.theme.ThemeManager.isDarkMode(context)
-    val logoResId = if (isDark) R.drawable.lockee_logo_4 else R.drawable.lockee_logo_3
     var profiles by remember { mutableStateOf(ProfileManager.getProfiles(context)) }
     var activeProfile by remember { mutableStateOf(ProfileManager.getActiveProfile(context)) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -127,130 +131,181 @@ fun ProfileScreen() {
         if (sortAscending) profiles.sortedWith(comparator) else profiles.sortedWith(comparator.reversed())
     }
 
-    val backgroundColor = MaterialTheme.colorScheme.background
     val primaryTextColor = MaterialTheme.colorScheme.onBackground
     val savedProfilesContainerColor = MaterialTheme.colorScheme.surface
 
-    Scaffold(
-        containerColor = backgroundColor,
-        topBar = {
-            CenterAlignedTopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = {
-                        val intent = Intent(context, com.lockee.myapplication.ui.screens.menu.MenuActivity::class.java)
-                        intent.putExtra("selected", 1)
-                        context.startActivity(intent)
-                    }) {
-                        Icon(Icons.Default.Menu, "Menu", tint = primaryTextColor, modifier = Modifier.size(28.dp))
-                    }
-                },
-
-                title = { Image(painterResource(logoResId), "Lockee Logo", modifier = Modifier.size(100.dp)) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { showCreateDialog = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp)
-            ) {
-                Icon(Icons.Default.Add, "Add")
-                Spacer(Modifier.width(8.dp))
-                Text("New Profile", fontWeight = FontWeight.Bold)
-            }
-        }
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
-        ) {
-            if (!isServiceEnabled) {
-                item { EnableServiceCard { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
-            }
-            item { activeProfile?.let { ActiveProfileCard(it) } }
-
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SectionHeader("Saved Profiles", primaryTextColor)
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    if (profiles.isNotEmpty()) {
-                        IconButton(onClick = { sortAscending = !sortAscending }) {
+    CircularPatternBackground(isDarkTheme = isDark) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                CenterAlignedTopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = {
+                            val intent = Intent(context, com.lockee.myapplication.ui.screens.menu.MenuActivity::class.java)
+                            intent.putExtra("selected", 1)
+                            context.startActivity(intent)
+                        }) {
+                            Icon(Icons.Default.Menu, "Menu", tint = primaryTextColor, modifier = Modifier.size(28.dp))
+                        }
+                    },
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "LockNest",
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryTextColor
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            val intent = Intent(context, com.lockee.myapplication.ui.screens.notifications.NotificationsActivity::class.java)
+                            context.startActivity(intent)
+                        }) {
                             Icon(
-                                if (sortAscending) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
-                                contentDescription = "Sort Order",
-                                tint = primaryTextColor
+                                imageVector = Icons.Default.Notifications,
+                                contentDescription = "Notifications",
+                                tint = primaryTextColor,
+                                modifier = Modifier.size(26.dp)
                             )
                         }
-                        Box {
-                            IconButton(onClick = { showSortMenu = true }) {
-                                Icon(Icons.Default.Sort, contentDescription = "Sort", tint = primaryTextColor)
-                            }
-                            DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                                DropdownMenuItem(text = { Text("Recently Used") }, onClick = {
-                                    sortCriteria = SortCriteria.RECENTLY_USED
-                                    showSortMenu = false
-                                })
-                                DropdownMenuItem(text = { Text("Alphabetical") }, onClick = {
-                                    sortCriteria = SortCriteria.ALPHABETICAL
-                                    showSortMenu = false
-                                })
-                            }
-                        }
-                    }
+                    },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent)
+                )
+            },
+            floatingActionButton = {
+                ExtendedFloatingActionButton(
+                    onClick = { showCreateDialog = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Default.Add, "Add")
+                    Spacer(Modifier.width(8.dp))
+                    Text("New Profile", fontWeight = FontWeight.Bold)
                 }
             }
+        ) { padding ->
+            LazyColumn(
+                modifier = Modifier.padding(padding),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                if (!isServiceEnabled) {
+                    item { EnableServiceCard { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
+                }
+                item { activeProfile?.let { ActiveProfileCard(it) } }
 
-            item {
-                if (sortedProfiles.isEmpty()) {
-                    EmptyProfilesState(
-                        containerColor = savedProfilesContainerColor,
-                        contentColor = primaryTextColor,
-                        onCreateClick = { showCreateDialog = true }
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(savedProfilesContainerColor)
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        sortedProfiles.forEach { profile ->
-                            ProfileCard(
-                                profile = profile,
-                                isActive = profile.name == activeProfile?.name,
-                                onEdit = {
-                                    val intent = Intent(context, ProfileManagerActivity::class.java)
-                                    intent.putExtra("profile_name", profile.name)
-                                    context.startActivity(intent)
-                                },
-                                onClick = {
-                                    ProfileManager.setActiveProfile(context, if (profile.name == activeProfile?.name) null else profile.name)
-                                    refreshData()
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SectionHeader("Saved Profiles", primaryTextColor)
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        if (profiles.isNotEmpty()) {
+                            IconButton(onClick = { sortAscending = !sortAscending }) {
+                                Icon(
+                                    if (sortAscending) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+                                    contentDescription = "Sort Order",
+                                    tint = primaryTextColor
+                                )
+                            }
+                            Box {
+                                IconButton(onClick = { showSortMenu = true }) {
+                                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort", tint = primaryTextColor)
                                 }
-                            )
+                                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                                    DropdownMenuItem(text = { Text("Recently Used") }, onClick = {
+                                        sortCriteria = SortCriteria.RECENTLY_USED
+                                        showSortMenu = false
+                                    })
+                                    DropdownMenuItem(text = { Text("Alphabetical") }, onClick = {
+                                        sortCriteria = SortCriteria.ALPHABETICAL
+                                        showSortMenu = false
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    if (sortedProfiles.isEmpty()) {
+                        EmptyProfilesState(
+                            containerColor = savedProfilesContainerColor,
+                            contentColor = primaryTextColor,
+                            onCreateClick = { showCreateDialog = true }
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(savedProfilesContainerColor)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            sortedProfiles.forEach { profile ->
+                                ProfileCard(
+                                    profile = profile,
+                                    isActive = profile.name == activeProfile?.name,
+                                    onEdit = {
+                                        val intent = Intent(context, ProfileManagerActivity::class.java)
+                                        intent.putExtra("profile_name", profile.name)
+                                        context.startActivity(intent)
+                                    },
+                                    onClick = {
+                                        ProfileManager.setActiveProfile(context, if (profile.name == activeProfile?.name) null else profile.name)
+                                        refreshData()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-        if (showCreateDialog) {
-            CreateProfileDialog(
-                onDismiss = { showCreateDialog = false },
-                onCreate = { profileName ->
-                    showCreateDialog = false
-                    val newProfile = Profile(profileName, emptyList())
-                    ProfileManager.saveProfiles(context, profiles + newProfile)
-                    refreshData()
-                    launchAppSelector(newProfile)
-                },
-                existingNames = profiles.map { it.name }
-            )
+            if (showCreateDialog) {
+                CreateProfileDialog(
+                    onDismiss = { showCreateDialog = false },
+                    onCreate = { profileName ->
+                        showCreateDialog = false
+                        val newProfile = Profile(profileName, emptyList())
+                        ProfileManager.saveProfiles(context, profiles + newProfile)
+                        ActivityLogManager.logEvent(
+                            context,
+                            ActivityLogEntry(
+                                profileName = profileName,
+                                appName = "Profile Created",
+                                packageName = context.packageName,
+                                timestamp = System.currentTimeMillis(),
+                                successful = true
+                            )
+                        )
+                        refreshData()
+                        launchAppSelector(newProfile)
+                    },
+                    existingNames = profiles.map { it.name }
+                )
+            }
         }
     }
 }
@@ -261,59 +316,69 @@ fun EmptyProfilesState(
     contentColor: Color,
     onCreateClick: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(containerColor.copy(alpha = 0.5f))
-            .padding(vertical = 40.dp, horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .size(70.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.6f)),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .padding(vertical = 40.dp, horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = Icons.Default.LibraryAdd,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(32.dp)
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(36.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Text(
+                text = "No Profiles Created",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = contentColor
             )
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-        Text(
-            text = "No Profiles Yet",
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            color = contentColor
-        )
+            Text(
+                text = "Create a profile to group and lock your applications (e.g. 'Work', 'Social', 'Personal').",
+                fontSize = 14.sp,
+                color = contentColor.copy(alpha = 0.75f),
+                textAlign = TextAlign.Center,
+                lineHeight = 20.sp
+            )
 
-        Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-        Text(
-            text = "Create a profile to group your locked apps (e.g., 'Work', 'Sleep').",
-            fontSize = 14.sp,
-            color = contentColor.copy(alpha = 0.8f),
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Button(
-            onClick = onCreateClick,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = contentColor,
-                contentColor = MaterialTheme.colorScheme.background
-            ),
-            shape = RoundedCornerShape(50)
-        ) {
-            Text("Create Profile")
+            Button(
+                onClick = onCreateClick,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.height(48.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Create Profile", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            }
         }
     }
 }
@@ -324,18 +389,30 @@ fun ActiveProfileCard(profile: Profile) {
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp).fillMaxWidth(),
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF10B981))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("ACTIVE PROFILE", color = Color(0xFF10B981), fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                }
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(profile.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                Text("Active", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), fontSize = 16.sp)
+                Text("${profile.lockedApps.size} apps protected", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), fontSize = 14.sp)
             }
-            ProfileAvatar(profile, 60.dp)
+            ProfileAvatar(profile, 56.dp)
         }
     }
 }
@@ -347,7 +424,7 @@ private fun SectionHeader(title: String, color: Color) {
 
 @Composable
 fun ProfileAvatar(profile: Profile, size: Dp) {
-    val profileColor = if (profile.color == 0) Color.DarkGray else Color(profile.color)
+    val profileColor = if (profile.color == 0) MaterialTheme.colorScheme.primary else Color(profile.color)
     Box(
         modifier = Modifier.size(size).clip(CircleShape).background(profileColor),
         contentAlignment = Alignment.Center
@@ -363,24 +440,25 @@ fun EnableServiceCard(onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f))
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.onSurface)
+                Icon(Icons.Default.Warning, null, tint = Color(0xFFF59E0B))
                 Spacer(Modifier.width(8.dp))
                 Text("Action Required", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "To lock apps, enable the 'Lockee Accessibility Services' and 'Lockee Application Protection Services' in your phone's settings.",
+                "To lock apps, enable the 'LockNest Accessibility Services' and 'LockNest Application Protection Services' in your phone's settings.",
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                 fontSize = 14.sp
             )
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = onClick,
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
                 Text("Go to Settings", color = MaterialTheme.colorScheme.onPrimary)

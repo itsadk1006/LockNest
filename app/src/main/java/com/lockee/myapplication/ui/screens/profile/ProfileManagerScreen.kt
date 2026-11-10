@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,7 +18,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Palette
@@ -27,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -40,8 +40,13 @@ import com.github.skydoves.colorpicker.compose.BrightnessSlider
 import com.github.skydoves.colorpicker.compose.HsvColorPicker
 import com.github.skydoves.colorpicker.compose.rememberColorPickerController
 import com.lockee.myapplication.R
+import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.ProfileManager
+import com.lockee.myapplication.security.model.ActivityLogEntry
+import com.lockee.myapplication.security.model.LockedApp
 import com.lockee.myapplication.security.model.Profile
+import com.lockee.myapplication.ui.components.CircularPatternBackground
+import com.lockee.myapplication.ui.theme.ThemeManager
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,6 +54,7 @@ fun ProfileManagerScreen(profileName: String) {
     val context = LocalContext.current
     val pm = context.packageManager
     val activity = context as? Activity
+    val isDark = ThemeManager.isDarkMode(context)
 
     var allProfiles by remember { mutableStateOf(ProfileManager.getProfiles(context)) }
     var profile by remember { mutableStateOf(allProfiles.find { it.name == profileName }) }
@@ -60,7 +66,7 @@ fun ProfileManagerScreen(profileName: String) {
     var showDeleteDialog by remember { mutableStateOf(false) }
 
     var selectedColor by remember {
-        mutableStateOf(profile?.color?.let { if (it == 0) Color(0xFFE91E63) else Color(it) } ?: Color(0xFFE91E63))
+        mutableStateOf(profile?.color?.let { if (it == 0) Color(0xFF1E60FF) else Color(it) } ?: Color(0xFF1E60FF))
     }
     val prevColor = remember { mutableStateOf(selectedColor) }
 
@@ -72,7 +78,7 @@ fun ProfileManagerScreen(profileName: String) {
             val updatedApps = selectedPackages.mapNotNull {
                 try {
                     val appInfo = pm.getApplicationInfo(it, 0)
-                    com.lockee.myapplication.security.model.LockedApp(
+                    LockedApp(
                         packageName = it,
                         appName = appInfo.loadLabel(pm).toString()
                     )
@@ -88,152 +94,200 @@ fun ProfileManagerScreen(profileName: String) {
         }
     }
 
-    val backgroundColor = MaterialTheme.colorScheme.background
     val primaryTextColor = MaterialTheme.colorScheme.onBackground
     val secondaryTextColor = MaterialTheme.colorScheme.onSurface
-    val headerColor = MaterialTheme.colorScheme.primary
+    val cardColor = MaterialTheme.colorScheme.surface
     val deleteButtonColor = MaterialTheme.colorScheme.error
 
-    val headerGradient = Brush.radialGradient(
-        colors = listOf(headerColor, headerColor),
-        center = androidx.compose.ui.geometry.Offset.Zero,
-        radius = 1000f
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(brush = headerGradient)
-    ) {
+    CircularPatternBackground(isDarkTheme = isDark) {
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
                 CenterAlignedTopAppBar(
-                    title = { Text("Manage Profile", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimary) },
+                    title = {
+                        Text(
+                            text = "Manage Profile",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = primaryTextColor
+                        )
+                    },
                     navigationIcon = {
                         IconButton(onClick = { activity?.finish() }) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onPrimary)
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = primaryTextColor,
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent)
                 )
             }
         ) { paddingValues ->
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
+                    .padding(horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 260.dp)
-                        .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-                        .background(backgroundColor)
+                // Profile Avatar & Name Card
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = cardColor),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
                 ) {
-                    Spacer(Modifier.height(24.dp))
-
-                    Text(
-                        "Blocked Apps",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryTextColor,
-                        modifier = Modifier.padding(horizontal = 24.dp)
-                    )
-                    Spacer(Modifier.height(16.dp))
-
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(5),
-                        modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (apps.isEmpty()) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Box(Modifier.fillMaxSize().height(100.dp), contentAlignment = Alignment.Center) {
-                                    Text("No apps selected", color = secondaryTextColor)
-                                }
-                            }
-                        } else {
-                            items(apps) { app -> AppIcon(app, pm, secondaryTextColor) }
-                        }
-                        item {
-                            EditAppsIcon(onClick = {
-                                val intent = Intent(context, com.lockee.myapplication.AppListActivity::class.java)
-                                profile?.let {
-                                    intent.putExtra("extra_selected_apps", it.lockedApps.map { a -> a.packageName }.toTypedArray())
-                                }
-                                appSelectionLauncher.launch(intent)
-                            })
-                        }
-                    }
-
-                    Button(
-                        onClick = { showDeleteDialog = true },
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp)
-                            .height(52.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = deleteButtonColor)
+                            .padding(vertical = 24.dp, horizontal = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = null,
-                            tint = Color.White
+                        Box(
+                            modifier = Modifier
+                                .size(96.dp)
+                                .clip(CircleShape)
+                                .background(selectedColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val iconTint = if (selectedColor.isDark()) Color.White else Color.Black
+                            Image(
+                                painter = painterResource(id = R.drawable.user_1),
+                                contentDescription = "Profile Avatar",
+                                colorFilter = ColorFilter.tint(iconTint),
+                                modifier = Modifier.size(52.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = name,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryTextColor
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Delete Profile", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ChipButton(
+                                text = "Edit Name",
+                                icon = Icons.Default.Edit,
+                                onClick = { showNameDialog = true }
+                            )
+                            ChipButton(
+                                text = "Edit Color",
+                                icon = Icons.Default.Palette,
+                                onClick = {
+                                    prevColor.value = selectedColor
+                                    showColorDialog = true
+                                }
+                            )
+                        }
                     }
                 }
 
-                Column(
+                // Blocked Apps Card
+                Card(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 24.dp)
-                        .fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .fillMaxWidth()
+                        .weight(1f),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = cardColor),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
                 ) {
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .size(110.dp)
-                            .clip(CircleShape)
-                            .background(selectedColor),
-                        contentAlignment = Alignment.Center
+                            .fillMaxSize()
+                            .padding(20.dp)
                     ) {
-                        val iconTint = if (selectedColor.isDark()) Color.White else Color.Black
-                        Image(
-                            painter = painterResource(id = R.drawable.user_1),
-                            contentDescription = "Profile Icon",
-                            colorFilter = ColorFilter.tint(iconTint),
-                            modifier = Modifier.size(60.dp)
-                        )
-                    }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Blocked Apps",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryTextColor
+                            )
+                            Text(
+                                text = "${apps.size} selected",
+                                fontSize = 14.sp,
+                                color = secondaryTextColor.copy(alpha = 0.7f),
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
 
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
-                    Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        ChipButton(
-                            text = "Edit Name",
-                            icon = Icons.Default.Edit,
-                            modifier = Modifier.weight(1f),
-                            onClick = { showNameDialog = true }
-                        )
-                        ChipButton(
-                            text = "Edit Color",
-                            icon = Icons.Default.Palette,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                prevColor.value = selectedColor
-                                showColorDialog = true
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(4),
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (apps.isEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(120.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "No apps selected for this profile yet",
+                                            color = secondaryTextColor.copy(alpha = 0.6f),
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                            } else {
+                                items(apps) { app -> AppIcon(app, pm, primaryTextColor) }
                             }
-                        )
+                            item {
+                                EditAppsIcon(onClick = {
+                                    val intent = Intent(context, com.lockee.myapplication.AppListActivity::class.java)
+                                    profile?.let {
+                                        intent.putExtra("extra_selected_apps", it.lockedApps.map { a -> a.packageName }.toTypedArray())
+                                    }
+                                    appSelectionLauncher.launch(intent)
+                                })
+                            }
+                        }
                     }
+                }
+
+                // Delete Profile Button
+                Button(
+                    onClick = { showDeleteDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                        .height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = deleteButtonColor)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = null,
+                        tint = Color.White
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Delete Profile",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
                 }
             }
         }
@@ -243,11 +297,24 @@ fun ProfileManagerScreen(profileName: String) {
         PremiumAlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             title = "Delete Profile",
-            text = "Are you sure you want to delete '$name'? This action cannot be undone.",
+            text = "Are you sure you want to delete profile '$name'? This action cannot be undone.",
             confirmButtonText = "Delete",
             onConfirm = {
                 val newProfiles = allProfiles.filter { it.name != name }
                 ProfileManager.saveProfiles(context, newProfiles)
+                if (ProfileManager.getActiveProfile(context)?.name == name) {
+                    ProfileManager.setActiveProfile(context, null)
+                }
+                ActivityLogManager.logEvent(
+                    context,
+                    ActivityLogEntry(
+                        profileName = name,
+                        appName = "Profile Deleted",
+                        packageName = context.packageName,
+                        timestamp = System.currentTimeMillis(),
+                        successful = true
+                    )
+                )
                 Toast.makeText(context, "Profile '$name' deleted", Toast.LENGTH_SHORT).show()
                 activity?.finish()
             },
@@ -263,18 +330,28 @@ fun ProfileManagerScreen(profileName: String) {
             confirmButtonText = "Save",
             onConfirm = {
                 val oldName = name
-                name = newName
-                val updated = ProfileManager.getProfiles(context).map {
-                    if (it.name == oldName) it.copy(name = newName) else it
+                val trimmedName = newName.trim()
+                if (trimmedName.isNotEmpty()) {
+                    name = trimmedName
+                    val updated = ProfileManager.getProfiles(context).map {
+                        if (it.name == oldName) it.copy(name = trimmedName) else it
+                    }
+                    ProfileManager.saveProfiles(context, updated)
+                    if (ProfileManager.getActiveProfile(context)?.name == oldName) {
+                        ProfileManager.setActiveProfile(context, trimmedName)
+                    }
+                    allProfiles = updated as MutableList<Profile>
+                    profile = updated.find { it.name == trimmedName }
                 }
-                ProfileManager.saveProfiles(context, updated)
             }
         ) {
             OutlinedTextField(
                 value = newName,
                 onValueChange = { newName = it },
                 label = { Text("Profile Name") },
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
@@ -300,7 +377,9 @@ fun ProfileManagerScreen(profileName: String) {
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     HsvColorPicker(
-                        modifier = Modifier.fillMaxWidth().height(300.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp),
                         controller = controller,
                         initialColor = selectedColor,
                         onColorChanged = { envelope -> selectedColor = envelope.color }
@@ -308,7 +387,10 @@ fun ProfileManagerScreen(profileName: String) {
                     Spacer(Modifier.height(16.dp))
                     BrightnessSlider(
                         controller = controller,
-                        modifier = Modifier.fillMaxWidth().height(32.dp).clip(RoundedCornerShape(20.dp))
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(16.dp))
                     )
                 }
             },
@@ -320,6 +402,7 @@ fun ProfileManagerScreen(profileName: String) {
                                 if (p.name == currentProfile.name) p.copy(color = selectedColor.toArgb()) else p
                             }
                             ProfileManager.saveProfiles(context, updatedProfiles)
+                            allProfiles = updatedProfiles as MutableList<Profile>
                         }
                         prevColor.value = selectedColor
                         showColorDialog = false
@@ -348,67 +431,87 @@ fun Color.isDark(): Boolean {
 private fun ChipButton(
     text: String,
     icon: ImageVector,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Button(
+    OutlinedButton(
         onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(50),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.onPrimary,
+        shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
             contentColor = MaterialTheme.colorScheme.primary
         ),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp, pressedElevation = 0.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(16.dp)
         )
-        Spacer(Modifier.width(8.dp))
-        Text(text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        Spacer(Modifier.width(6.dp))
+        Text(text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
     }
 }
 
 @Composable
-fun AppIcon(app: com.lockee.myapplication.security.model.LockedApp, pm: PackageManager, textColor: Color) {
+fun AppIcon(app: LockedApp, pm: PackageManager, textColor: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         val icon = remember(app.packageName) {
             try { pm.getApplicationIcon(app.packageName).toBitmap().asImageBitmap() } catch (e: Exception) { null }
         }
-        val iconSize = 56.dp
+        val iconSize = 48.dp
         if (icon != null) {
             Image(
                 bitmap = icon,
                 contentDescription = app.appName,
-                modifier = Modifier.size(iconSize).clip(RoundedCornerShape(14.dp))
+                modifier = Modifier
+                    .size(iconSize)
+                    .clip(RoundedCornerShape(12.dp))
             )
         } else {
-            Box(Modifier.size(iconSize).clip(RoundedCornerShape(14.dp)).background(Color.LightGray))
+            Box(
+                Modifier
+                    .size(iconSize)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.LightGray)
+            )
         }
-        Spacer(Modifier.height(8.dp))
-        Text(app.appName, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1, color = textColor)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = app.appName,
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            color = textColor
+        )
     }
 }
 
 @Composable
 fun EditAppsIcon(onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        val iconSize = 56.dp
+        val iconSize = 48.dp
         Box(
             modifier = Modifier
                 .size(iconSize)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surface)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Default.Edit, contentDescription = "Edit Apps", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(26.dp))
+            Icon(
+                Icons.Default.Edit,
+                contentDescription = "Edit Apps",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
         }
-        Spacer(Modifier.height(8.dp))
-        Text("Edit", fontSize = 12.sp, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurface)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Edit",
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 

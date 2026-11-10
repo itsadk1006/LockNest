@@ -53,6 +53,10 @@ object LockStateManager {
         prefs.edit().putString(KEY_APPS, toJsonList(apps)).apply()
     }
 
+    fun clearAllBlockedApps(context: Context) {
+        saveBlockedApps(context, emptyList())
+    }
+
     fun isAppGloballyBlocked(context: Context, packageName: String): Boolean {
         return getBlockedApps(context).any { it.packageName == packageName }
     }

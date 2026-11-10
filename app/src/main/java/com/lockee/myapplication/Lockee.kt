@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
+import com.lockee.myapplication.ui.screens.resetpin.ResetPinActivity
 
 class LockeeApp : Application() {
 
@@ -17,11 +18,11 @@ class LockeeApp : Application() {
 
             override fun onActivityStarted(activity: Activity) {
                 startedActivities++
-
             }
 
             override fun onActivityResumed(activity: Activity) {
-                if (activity !is LockScreenActivity && !LockStateManager.isLockeeUnlocked()) {
+                // Do not intercept the LockScreen or PIN recovery/reset activity
+                if (activity !is LockScreenActivity && activity !is ResetPinActivity && !LockStateManager.isLockeeUnlocked()) {
 
                     val intent = Intent(activity, LockScreenActivity::class.java).apply {
                         putExtra("LOCKED_APP_PACKAGE", packageName)
@@ -29,6 +30,7 @@ class LockeeApp : Application() {
                     }
                     activity.startActivity(intent)
 
+                    @Suppress("DEPRECATION")
                     activity.overridePendingTransition(0, 0)
                 }
             }

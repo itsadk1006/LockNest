@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +30,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.accompanist.drawablepainter.rememberDrawablePainter
+import com.lockee.myapplication.security.ActivityLogManager
+import com.lockee.myapplication.security.model.ActivityLogEntry
+import com.lockee.myapplication.ui.components.CircularPatternBackground
 import com.lockee.myapplication.ui.theme.LockeeTheme
 import com.lockee.myapplication.ui.theme.ThemeManager
 
@@ -65,17 +69,29 @@ class AppListActivity : ComponentActivity() {
                     )
                 }
 
-                AppListScreen(
-                    apps = getInstalledApps(masterBlockedApps),
-                    initialSelection = initialSelection,
-                    onSave = { selectedApps ->
-                        val resultIntent = Intent()
-                        resultIntent.putExtra(EXTRA_SELECTED_APPS, ArrayList(selectedApps))
-                        setResult(Activity.RESULT_OK, resultIntent)
-                        finish()
-                    },
-                    onBackPressed = { showDiscardDialog = true }
-                )
+                CircularPatternBackground(isDarkTheme = isDark) {
+                    AppListScreen(
+                        apps = getInstalledApps(masterBlockedApps),
+                        initialSelection = initialSelection,
+                        onSave = { selectedApps ->
+                            ActivityLogManager.logEvent(
+                                this@AppListActivity,
+                                ActivityLogEntry(
+                                    profileName = null,
+                                    appName = "Protected Apps (${selectedApps.size})",
+                                    packageName = "SECURITY_APP_PROTECTION",
+                                    timestamp = System.currentTimeMillis(),
+                                    successful = true
+                                )
+                            )
+                            val resultIntent = Intent()
+                            resultIntent.putExtra(EXTRA_SELECTED_APPS, ArrayList(selectedApps))
+                            setResult(Activity.RESULT_OK, resultIntent)
+                            finish()
+                        },
+                        onBackPressed = { showDiscardDialog = true }
+                    )
+                }
             }
         }
     }
@@ -118,7 +134,7 @@ fun AppListScreen(
     val filteredAppPackages = filteredApps.map { it.activityInfo.packageName }.toSet()
 
     Scaffold(
-        containerColor = backgroundColor,
+        containerColor = Color.Transparent,
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
@@ -131,7 +147,7 @@ fun AppListScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBackPressed) {
-                        Icon(Icons.Default.ArrowBack, "Back", tint = primaryTextColor)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = primaryTextColor)
                     }
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
@@ -144,7 +160,8 @@ fun AppListScreen(
                 onClick = { onSave(selectedAppPackages.toList()) },
                 containerColor = fabColor,
                 contentColor = fabContentColor,
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp)
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
+                modifier = Modifier.navigationBarsPadding()
             ) {
                 Icon(Icons.Default.Check, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
@@ -223,7 +240,7 @@ fun AppListScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             LazyColumn(
-                contentPadding = PaddingValues(bottom = 80.dp, top = 8.dp, start = 16.dp, end = 16.dp),
+                contentPadding = PaddingValues(bottom = 96.dp, top = 8.dp, start = 16.dp, end = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(filteredApps, key = { it.activityInfo.packageName }) { resolveInfo ->
@@ -315,9 +332,9 @@ fun AppItemCard(
                 checked = isChecked,
                 onCheckedChange = { onCheckedChange() },
                 colors = CheckboxDefaults.colors(
-                    checkedColor = MaterialTheme.colorScheme.secondary,
-                    checkmarkColor = MaterialTheme.colorScheme.background,
-                    uncheckedColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                    checkedColor = MaterialTheme.colorScheme.primary,
+                    checkmarkColor = Color.White,
+                    uncheckedColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
                 )
             )
         }

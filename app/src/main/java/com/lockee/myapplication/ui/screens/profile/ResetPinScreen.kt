@@ -25,7 +25,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.PinManager
+import com.lockee.myapplication.security.model.ActivityLogEntry
 import com.lockee.myapplication.ui.components.AuthGradientContainer
 import com.lockee.myapplication.ui.components.CustomButton
 import com.lockee.myapplication.ui.components.PinDots
@@ -63,54 +65,71 @@ fun ResetPinScreen(
 
     val launchBiometricVerification = {
         val canAuth = biometricManager.canAuthenticate(authenticators)
-        if (canAuth == BiometricManager.BIOMETRIC_SUCCESS) {
-            val executor = ContextCompat.getMainExecutor(activity)
-            val prompt = BiometricPrompt(
-                activity,
-                executor,
-                object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                        super.onAuthenticationSucceeded(result)
-                        // Verification successful: permit advancing to PIN creation
-                        step = 2
-                        enteredPin = ""
-                        showError = false
-                        errorMessage = ""
-                    }
+        when (canAuth) {
+            BiometricManager.BIOMETRIC_SUCCESS -> {
+                val executor = ContextCompat.getMainExecutor(activity)
+                val prompt = BiometricPrompt(
+                    activity,
+                    executor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            super.onAuthenticationSucceeded(result)
+                            step = 2
+                            enteredPin = ""
+                            showError = false
+                            errorMessage = ""
+                        }
 
-                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                        super.onAuthenticationError(errorCode, errString)
-                        if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
-                            errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
-                        ) {
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            super.onAuthenticationError(errorCode, errString)
+                            if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                                errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                            ) {
+                                showError = true
+                                errorMessage = "Authentication cancelled."
+                            } else {
+                                showError = true
+                                errorMessage = errString.toString()
+                            }
+                        }
+
+                        override fun onAuthenticationFailed() {
+                            super.onAuthenticationFailed()
                             showError = true
-                            errorMessage = errString.toString()
+                            errorMessage = "Authentication failed. Please try again."
                         }
                     }
+                )
 
-                    override fun onAuthenticationFailed() {
-                        super.onAuthenticationFailed()
-                        showError = true
-                        errorMessage = "Authentication failed. Please try again."
-                    }
+                val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Verify Identity")
+                    .setSubtitle("Confirm device credentials or biometrics to reset your PIN")
+                    .setAllowedAuthenticators(authenticators)
+                    .build()
+
+                try {
+                    prompt.authenticate(promptInfo)
+                } catch (e: Exception) {
+                    showError = true
+                    errorMessage = "Unable to launch authentication prompt: ${e.localizedMessage}"
                 }
-            )
-
-            val promptInfo = BiometricPrompt.PromptInfo.Builder()
-                .setTitle("Verify Identity")
-                .setSubtitle("Confirm device credentials or biometrics to reset your PIN")
-                .setAllowedAuthenticators(authenticators)
-                .build()
-
-            try {
-                prompt.authenticate(promptInfo)
-            } catch (e: Exception) {
-                showError = true
-                errorMessage = "Unable to launch authentication prompt."
             }
-        } else {
-            showError = true
-            errorMessage = "Device biometrics or credentials not configured on this device."
+            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> {
+                showError = true
+                errorMessage = "No biometric or screen lock hardware detected on this device."
+            }
+            BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> {
+                showError = true
+                errorMessage = "Biometric hardware is currently busy or unavailable."
+            }
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> {
+                showError = true
+                errorMessage = "No biometrics or device PIN/pattern enrolled in device settings."
+            }
+            else -> {
+                showError = true
+                errorMessage = "Device authentication is currently unavailable on this device."
+            }
         }
     }
 
@@ -265,6 +284,16 @@ fun ResetPinScreen(
                                         3 -> {
                                             if (enteredPin == newPin) {
                                                 PinManager.savePin(activity, newPin)
+                                                ActivityLogManager.logEvent(
+                                                    activity,
+                                                    ActivityLogEntry(
+                                                        profileName = null,
+                                                        appName = "Master PIN Updated",
+                                                        packageName = activity.packageName,
+                                                        timestamp = System.currentTimeMillis(),
+                                                        successful = true
+                                                    )
+                                                )
                                                 showSuccessDialog = true
                                             } else {
                                                 showError = true
@@ -309,7 +338,10 @@ fun ResetPinScreen(
         }
 
         if (showSuccessDialog) {
-            SuccessDialog(activity) {
+            SuccessDialog(
+                activity = activity,
+                isRecoveryFlow = isRecoveryFlow
+            ) {
                 showSuccessDialog = false
             }
         }
@@ -317,7 +349,11 @@ fun ResetPinScreen(
 }
 
 @Composable
-fun SuccessDialog(activity: FragmentActivity, onDismiss: () -> Unit) {
+fun SuccessDialog(
+    activity: FragmentActivity,
+    isRecoveryFlow: Boolean,
+    onDismiss: () -> Unit
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -338,9 +374,14 @@ fun SuccessDialog(activity: FragmentActivity, onDismiss: () -> Unit) {
         confirmButton = {
             Button(
                 onClick = {
-                    val intent = Intent(activity, SettingsActivity::class.java)
-                    activity.startActivity(intent)
-                    activity.finish()
+                    if (isRecoveryFlow) {
+                        activity.setResult(android.app.Activity.RESULT_OK)
+                        activity.finish()
+                    } else {
+                        val intent = Intent(activity, SettingsActivity::class.java)
+                        activity.startActivity(intent)
+                        activity.finish()
+                    }
                     onDismiss()
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = ButtonBlue),

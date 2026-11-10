@@ -30,6 +30,12 @@ object ProfileManager {
         prefs.edit().putString(PROFILES_KEY, json).commit()
     }
 
+    fun revokeAllProfileAppLocks(context: Context) {
+        val currentProfiles = getProfiles(context)
+        val updatedProfiles = currentProfiles.map { it.copy(lockedApps = emptyList()) }
+        saveProfiles(context, updatedProfiles)
+    }
+
     fun setActiveProfile(context: Context, profileName: String?) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(ACTIVE_PROFILE_KEY, profileName).commit()

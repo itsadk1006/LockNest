@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Lockee</string>
-    <string name="accessibility_service_label">Lockee Accessibility Services</string>
-    <string name="app_protector_service_label">Lockee Application Protection Services</string>
+    <string name="app_name">LockNest</string>
+    <string name="accessibility_service_label">LockNest Accessibility Services</string>
+    <string name="app_protector_service_label">LockNest Application Protection Services</string>
 </resources>

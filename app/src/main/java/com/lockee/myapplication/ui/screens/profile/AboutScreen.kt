@@ -6,7 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -59,7 +59,7 @@ fun AboutScreen() {
                             activity?.finish()
                         }) {
                             Icon(
-                                Icons.Default.ArrowBack,
+                                Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back",
                                 tint = textColor,
                                 modifier = Modifier.size(28.dp)
@@ -104,16 +104,15 @@ fun AboutScreen() {
                     ) {
 
                         Text(
-                            "Lockee is a powerful and easy-to-use app locker that puts you in control of your digital privacy. " +
+                            "LockNest is a powerful and easy-to-use app locker that puts you in control of your digital privacy. " +
                                     "Our mission is simple: to provide a secure, private, and customizable way to protect your applications. " +
                                     "Whether you want to keep personal messages away from prying eyes, secure financial apps, " +
-                                    "or prevent accidental in-app purchases, Lockee gives you the tools you need." +
-
-                                    "With Lockee, you can create multiple profiles for different situations, lock unlimited apps in each profile, " +
-                                    "and secure your apps with a PIN or biometric authentication." +
-                                    "Thank you for choosing Lockee to safeguard your privacy.",
+                                    "or prevent accidental in-app purchases, LockNest gives you the tools you need.\n\n" +
+                                    "With LockNest, you can create multiple profiles for different situations, lock unlimited apps in each profile, " +
+                                    "and secure your apps with a PIN or biometric authentication.\n\n" +
+                                    "Thank you for choosing LockNest to safeguard your privacy.",
                             color = cardTextColor,
-                            fontSize = 16.sp,
+                            fontSize = 15.sp,
                             textAlign = TextAlign.Center,
                             lineHeight = 22.sp,
                             modifier = Modifier.weight(1f)

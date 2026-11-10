@@ -10,10 +10,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SecurityUpdateWarning
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.RateLimitManager
 import com.lockee.myapplication.security.model.ActivityLogEntry
+import com.lockee.myapplication.ui.components.CircularPatternBackground
 import com.lockee.myapplication.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.*
@@ -43,6 +48,13 @@ data class LockeeNotificationItem(
     val title: String,
     val message: String,
     val timestamp: Long,
+    val isAlert: Boolean,
+    val icon: ImageVector
+)
+
+private data class NotificationEventMeta(
+    val title: String,
+    val message: String,
     val isAlert: Boolean,
     val icon: ImageVector
 )
@@ -66,7 +78,7 @@ fun NotificationsScreen(
 
     // Load real notification events from actual managers
     LaunchedEffect(Unit) {
-        val logs = ActivityLogManager.getLogs(context)
+        val logs = ActivityLogManager.getLogs(context).sortedByDescending { it.timestamp }
         val items = mutableListOf<LockeeNotificationItem>()
 
         // Check if there is an active lockout right now
@@ -87,18 +99,48 @@ fun NotificationsScreen(
         // Map genuine activity logs into notification items
         logs.forEachIndexed { index, entry ->
             val isDenied = !entry.successful
+            val (title, message, isAlert, icon) = when {
+                entry.appName == "Master PIN Updated" -> {
+                    NotificationEventMeta("Master PIN Updated", "The master passcode was securely updated.", false, Icons.Default.LockReset)
+                }
+                entry.appName == "Profile Created" -> {
+                    NotificationEventMeta("Profile Created", "Profile '${entry.profileName}' was created.", false, Icons.Default.AddCircle)
+                }
+                entry.appName == "Profile Deleted" -> {
+                    NotificationEventMeta("Profile Deleted", "Profile '${entry.profileName}' was deleted.", false, Icons.Default.Delete)
+                }
+                entry.appName == "All Protected Apps" -> {
+                    NotificationEventMeta("Protections Revoked", "All app-lock protections were revoked from applications.", true, Icons.Default.SecurityUpdateWarning)
+                }
+                entry.appName.startsWith("Protected Apps") -> {
+                    NotificationEventMeta("Protected Apps Updated", "Application lock list was modified.", false, Icons.Default.CheckCircle)
+                }
+                isDenied -> {
+                    NotificationEventMeta(
+                        "Unauthorized Access Blocked",
+                        "Access denied to ${entry.appName} (${entry.packageName})${if (entry.profileName != null) " under profile '${entry.profileName}'" else ""}.",
+                        true,
+                        Icons.Default.Security
+                    )
+                }
+                else -> {
+                    NotificationEventMeta(
+                        "App Unlocked",
+                        "Authorized entry verified for ${entry.appName}.",
+                        false,
+                        Icons.Default.CheckCircle
+                    )
+                }
+            }
+
             items.add(
                 LockeeNotificationItem(
                     id = "log_${entry.timestamp}_$index",
-                    title = if (isDenied) "Unauthorized Access Blocked" else "App Unlocked",
-                    message = if (isDenied) {
-                        "Access denied to ${entry.appName} (${entry.packageName}) under profile '${entry.profileName ?: "Default"}'"
-                    } else {
-                        "Authorized entry verified for ${entry.appName}"
-                    },
+                    title = title,
+                    message = message,
                     timestamp = entry.timestamp,
-                    isAlert = isDenied,
-                    icon = if (isDenied) Icons.Default.Security else Icons.Default.CheckCircle
+                    isAlert = isAlert,
+                    icon = icon
                 )
             )
         }
@@ -116,34 +158,35 @@ fun NotificationsScreen(
 
     val isDark = MaterialTheme.colorScheme.background == LockeeDarkBg
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Notifications",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onBackground
+    CircularPatternBackground(isDarkTheme = isDark) {
+        Scaffold(
+            modifier = modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = "Notifications",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent
+                    )
                 )
-            )
-        }
-    ) { paddingValues ->
+            }
+        ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -239,6 +282,7 @@ fun NotificationsScreen(
             }
         }
     }
+}
 }
 
 @Composable

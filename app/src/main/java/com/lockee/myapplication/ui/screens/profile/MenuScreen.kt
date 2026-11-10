@@ -10,8 +10,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -36,7 +37,6 @@ fun MenuScreen(selected: Int = 0) {
     val context = LocalContext.current
 
     val isDark = ThemeManager.isDarkMode(context)
-    val logoResId = if (isDark) R.drawable.lockee_logo else R.drawable.lockee_logo
 
     val gradientBrush = Brush.radialGradient(
         colors = listOf(Color(0xFF3700FF), Color(0xFF001D43)),
@@ -66,7 +66,7 @@ fun MenuScreen(selected: Int = 0) {
                     .background(Color.White.copy(alpha = 0.15f), CircleShape)
             ) {
                 Icon(
-                    imageVector = Icons.Default.ArrowBack,
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
                     tint = Color.White
                 )
@@ -78,10 +78,10 @@ fun MenuScreen(selected: Int = 0) {
             ) {
                 Text(
                     text = "Menu",
-                    fontSize = 26.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
-                    letterSpacing = 1.sp
+                    letterSpacing = 0.5.sp
                 )
             }
 
@@ -93,13 +93,39 @@ fun MenuScreen(selected: Int = 0) {
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.fillMaxSize()
         ) {
-            Image(
-                painter = painterResource(id = logoResId),
-                contentDescription = "Lockee Logo",
-                modifier = Modifier
-                    .size(160.dp)
-                    .padding(bottom = 40.dp)
-            )
+            // LockNest Clean Branding Header
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(bottom = 32.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(76.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "LockNest",
+                        tint = Color.White,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "LockNest",
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    letterSpacing = 0.5.sp
+                )
+                Text(
+                    text = "Secure App Locker",
+                    fontSize = 14.sp,
+                    color = Color.White.copy(alpha = 0.8f)
+                )
+            }
 
             Column(
                 verticalArrangement = Arrangement.spacedBy(20.dp),

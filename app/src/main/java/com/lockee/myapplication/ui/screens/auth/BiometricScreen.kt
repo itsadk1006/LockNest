@@ -108,6 +108,8 @@ fun BiometricScreen(
                     else -> "Biometric authentication not supported"
                 }
             }
+        } else {
+            authErrorText = "Activity context is required for biometric authentication"
         }
     }
 

@@ -1,5 +1,6 @@
 package com.lockee.myapplication
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
@@ -7,6 +8,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.Image
@@ -43,6 +45,7 @@ import com.lockee.myapplication.ui.components.CustomButton
 import com.lockee.myapplication.ui.components.PinDots
 import com.lockee.myapplication.ui.components.PinKeypad
 import com.lockee.myapplication.ui.screens.auth.LockoutScreen
+import com.lockee.myapplication.ui.screens.resetpin.ResetPinActivity
 import com.lockee.myapplication.ui.theme.ButtonBlue
 import com.lockee.myapplication.ui.theme.LockeePrimaryBlue
 import com.lockee.myapplication.ui.theme.LockeeRed
@@ -57,8 +60,17 @@ class LockScreenActivity : FragmentActivity() {
     private var wasUnlocked = false
     private var loggedOnStop = false
 
+    private val recoveryLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            Toast.makeText(this, "Master PIN updated. Please enter your new PIN to unlock.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
         onBackPressedDispatcher.addCallback(this) {
             logAttempt(successful = false)
@@ -85,7 +97,13 @@ class LockScreenActivity : FragmentActivity() {
                     logAttempt(successful = false)
                     exitLockScreen()
                 },
-                onRequestBiometric = { showBiometricPrompt() }
+                onRequestBiometric = { showBiometricPrompt() },
+                onForgotPin = {
+                    val intent = Intent(this, ResetPinActivity::class.java).apply {
+                        putExtra("IS_RECOVERY", true)
+                    }
+                    recoveryLauncher.launch(intent)
+                }
             )
         }
     }
@@ -137,22 +155,28 @@ class LockScreenActivity : FragmentActivity() {
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
-                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
-                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
-                        Toast.makeText(applicationContext, "Auth Error: $errString", Toast.LENGTH_SHORT).show()
+                    if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                        errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                        Toast.makeText(applicationContext, "Authentication cancelled", Toast.LENGTH_SHORT).show()
+                    } else if (errorCode == BiometricPrompt.ERROR_LOCKOUT ||
+                        errorCode == BiometricPrompt.ERROR_LOCKOUT_PERMANENT) {
+                        Toast.makeText(applicationContext, "Biometric attempts locked out. Please use your PIN.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(applicationContext, "Biometric: $errString", Toast.LENGTH_SHORT).show()
                         logAttempt(successful = false)
                     }
                 }
 
                 override fun onAuthenticationFailed() {
                     super.onAuthenticationFailed()
+                    Toast.makeText(applicationContext, "Biometric not recognized. Please try again or use PIN.", Toast.LENGTH_SHORT).show()
                     logAttempt(successful = false)
                 }
             })
 
         promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Unlock App")
-            .setSubtitle("Verify your identity")
+            .setSubtitle("Verify fingerprint, face or device credentials")
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
             .build()
     }
@@ -163,10 +187,29 @@ class LockScreenActivity : FragmentActivity() {
         val biometricManager = BiometricManager.from(this)
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
-        if (biometricManager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS) {
-            try {
-                biometricPrompt.authenticate(promptInfo)
-            } catch (e: Exception) { }
+        when (val canAuth = biometricManager.canAuthenticate(authenticators)) {
+            BiometricManager.BIOMETRIC_SUCCESS -> {
+                try {
+                    biometricPrompt.authenticate(promptInfo)
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Unable to start biometric scanner: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> {
+                Toast.makeText(this, "No biometric sensor available on this device. Please use PIN.", Toast.LENGTH_SHORT).show()
+            }
+            BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> {
+                Toast.makeText(this, "Biometric hardware is currently unavailable. Please use PIN.", Toast.LENGTH_SHORT).show()
+            }
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> {
+                Toast.makeText(this, "No biometrics or lock credentials enrolled. Please use PIN.", Toast.LENGTH_SHORT).show()
+            }
+            BiometricManager.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED -> {
+                Toast.makeText(this, "Security update required before biometric use. Please use PIN.", Toast.LENGTH_SHORT).show()
+            }
+            else -> {
+                Toast.makeText(this, "Biometric authentication not ready ($canAuth). Please use PIN.", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -196,6 +239,7 @@ class LockScreenActivity : FragmentActivity() {
     }
     override fun finish() {
         super.finish()
+        @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
     }
     private fun handleIntent(intent: Intent?) {
@@ -221,7 +265,8 @@ fun LockScreenUI(
     onUnlock: () -> Unit,
     onWrongPin: () -> Unit,
     onExit: () -> Unit,
-    onRequestBiometric: () -> Unit
+    onRequestBiometric: () -> Unit,
+    onForgotPin: () -> Unit
 ) {
     val context = LocalContext.current
     val isPinSet by remember { mutableStateOf(PinManager.isPinSet(context)) }
@@ -248,13 +293,11 @@ fun LockScreenUI(
         }
     }
 
-
-
     val appIcon = remember(lockedAppPackage) {
         try {
             if (lockedAppPackage != null) context.packageManager.getApplicationIcon(lockedAppPackage) else null
         } catch (e: Exception) {
-            ContextCompat.getDrawable(context, R.drawable.lockee_logo)
+            ContextCompat.getDrawable(context, R.mipmap.ic_launcher_round)
         }
     }
 
@@ -387,7 +430,7 @@ fun LockScreenUI(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     if (isPinSet && !isLockedOut) {
-                        TextButton(onClick = { onRequestBiometric() }) {
+                        TextButton(onClick = onForgotPin) {
                             Text(
                                 text = "Forgot PIN?",
                                 color = Color.White.copy(alpha = 0.8f),
