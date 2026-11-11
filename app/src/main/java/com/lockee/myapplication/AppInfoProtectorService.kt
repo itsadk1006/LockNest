@@ -9,14 +9,20 @@ class AppInfoProtectorService : AccessibilityService() {
 
     private val TAG = "AppInfoProtector"
 
-    private val targetAppName = "Lockee"
+    private val targetAppName: String by lazy {
+        try {
+            getString(R.string.app_name)
+        } catch (_: Exception) {
+            "LockNest"
+        }
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.packageName == null) return
 
         val packageName = event.packageName.toString()
 
-        if (packageName == "com.lockee.myapplication") return
+        if (packageName == applicationContext.packageName) return
 
         if (packageName.contains("settings") || packageName.contains("packageinstaller")) {
 

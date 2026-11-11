@@ -42,9 +42,18 @@ object AppNavigation {
         context.startActivity(intent)
     }
 
-    fun openResetPin(context: Context, isRecovery: Boolean = false) {
+    fun openResetPin(
+        context: Context,
+        isRecovery: Boolean = false,
+        fromLockScreen: Boolean = isRecovery,
+        lockedAppPackage: String? = null
+    ) {
         val intent = Intent(context, ResetPinActivity::class.java).apply {
             putExtra("IS_RECOVERY", isRecovery)
+            putExtra("FROM_LOCK_SCREEN", fromLockScreen)
+            if (lockedAppPackage != null) {
+                putExtra("LOCKED_APP_PACKAGE", lockedAppPackage)
+            }
         }
         context.startActivity(intent)
     }

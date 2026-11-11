@@ -1,15 +1,18 @@
 package com.lockee.myapplication.ui.screens.auth
 
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -18,24 +21,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.lockee.myapplication.security.BiometricAuthManager
+import com.lockee.myapplication.security.BiometricHardwareStatus
+import com.lockee.myapplication.security.findFragmentActivity
 import com.lockee.myapplication.ui.components.AuthGradientContainer
 import com.lockee.myapplication.ui.components.CustomWhiteButton
-import com.lockee.myapplication.ui.theme.ButtonBlue
+import com.lockee.myapplication.ui.theme.LockeeDarkBorder
+import com.lockee.myapplication.ui.theme.LockeePrimaryBlue
 import com.lockee.myapplication.ui.theme.LockeeRed
+import com.lockee.myapplication.ui.theme.LockeeTextSecondaryDark
+import com.lockee.myapplication.ui.theme.LockeeWarningYellow
 
 /**
- * Biometric authentication screen matching the Figma visual design.
- * Uses official AndroidX BiometricPrompt with DEVICE_CREDENTIAL fallback.
- * Strictly adheres to security guidelines:
- * - Never simulates success.
- * - Relies on system-level hardware biometric / keystore verification.
- * - Handles error states, user cancellation, and fallback to PIN.
+ * Biometric authentication screen using AndroidX BiometricPrompt (BIOMETRIC_STRONG).
+ * Strictly enforces real hardware/OS verification, handles cancellation/lockout/no-enrollment,
+ * refreshes availability on resume, and provides Master PIN fallback without fragile context casts.
  */
 @Composable
 fun BiometricScreen(
@@ -43,80 +50,87 @@ fun BiometricScreen(
     onFallbackToPin: () -> Unit,
     modifier: Modifier = Modifier,
     title: String = "Biometric Unlock",
-    subtitle: String = "Touch the fingerprint sensor or verify device credentials to continue"
+    subtitle: String? = null
 ) {
     val context = LocalContext.current
-    val activity = context as? FragmentActivity
+    val hostActivity = remember(context) { context.findFragmentActivity() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var availability by remember { mutableStateOf(BiometricAuthManager.inspectAvailability(context)) }
     var authErrorText by remember { mutableStateOf<String?>(null) }
-    var canAuthenticate by remember { mutableStateOf(true) }
+    var isPromptRunning by remember { mutableStateOf(false) }
 
-    val biometricManager = remember { BiometricManager.from(context) }
-    val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    val resolvedSubtitle = subtitle ?: availability.promptSubtitle
 
-    // Function to launch the AndroidX BiometricPrompt dialog
+    fun refreshAvailability() {
+        availability = BiometricAuthManager.inspectAvailability(context)
+    }
+
     val launchBiometricPrompt: () -> Unit = {
-        if (activity != null) {
+        refreshAvailability()
+        val currentAvailability = availability
+        if (hostActivity == null) {
+            authErrorText = "Biometric host activity is unavailable. Use your Master PIN instead."
+        } else if (!currentAvailability.isLockNestBiometricEnabled) {
+            authErrorText = "Biometric unlock is disabled in LockNest Settings. Use your Master PIN."
+        } else if (!currentAvailability.isStrongReady) {
+            authErrorText = currentAvailability.statusDetail
+        } else if (!isPromptRunning) {
+            isPromptRunning = true
             authErrorText = null
-            val canAuth = biometricManager.canAuthenticate(authenticators)
-            if (canAuth == BiometricManager.BIOMETRIC_SUCCESS) {
-                val executor = ContextCompat.getMainExecutor(context)
-                val prompt = BiometricPrompt(
-                    activity,
-                    executor,
-                    object : BiometricPrompt.AuthenticationCallback() {
-                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                            super.onAuthenticationSucceeded(result)
-                            authErrorText = null
-                            onAuthenticationSuccess()
-                        }
-
-                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                            super.onAuthenticationError(errorCode, errString)
-                            if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-                                errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
-                            ) {
-                                authErrorText = "Authentication cancelled"
-                            } else {
-                                authErrorText = errString.toString()
-                            }
-                        }
-
-                        override fun onAuthenticationFailed() {
-                            super.onAuthenticationFailed()
-                            authErrorText = "Biometric not recognized. Please try again."
-                        }
-                    }
-                )
-
-                val promptInfo = BiometricPrompt.PromptInfo.Builder()
-                    .setTitle(title)
-                    .setSubtitle(subtitle)
-                    .setAllowedAuthenticators(authenticators)
-                    .build()
-
-                try {
-                    prompt.authenticate(promptInfo)
-                } catch (e: Exception) {
-                    authErrorText = "Unable to start biometric scanner"
+            BiometricAuthManager.authenticateStrongBiometric(
+                activity = hostActivity,
+                title = title,
+                subtitle = currentAvailability.promptSubtitle,
+                negativeButtonText = "Use Master PIN",
+                onSuccess = {
+                    isPromptRunning = false
+                    authErrorText = null
+                    onAuthenticationSuccess()
+                },
+                onAuthenticationFailedAttempt = { msg ->
+                    authErrorText = msg
+                },
+                onCancelled = { msg ->
+                    isPromptRunning = false
+                    authErrorText = "$msg You can try again or enter your Master PIN."
+                },
+                onUnavailable = { _, msg ->
+                    isPromptRunning = false
+                    refreshAvailability()
+                    authErrorText = msg
+                },
+                onError = { _, msg ->
+                    isPromptRunning = false
+                    authErrorText = msg
                 }
-            } else {
-                canAuthenticate = false
-                authErrorText = when (canAuth) {
-                    BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> "No biometric hardware detected"
-                    BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> "Biometric hardware is currently unavailable"
-                    BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> "No biometrics or screen lock enrolled"
-                    else -> "Biometric authentication not supported"
-                }
-            }
-        } else {
-            authErrorText = "Activity context is required for biometric authentication"
+            )
         }
     }
 
-    // Automatically trigger on mount if supported
-    LaunchedEffect(Unit) {
-        launchBiometricPrompt()
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshAvailability()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+
+    LaunchedEffect(Unit) {
+        if (availability.isStrongReady && availability.isLockNestBiometricEnabled) {
+            launchBiometricPrompt()
+        } else {
+            authErrorText = if (!availability.isLockNestBiometricEnabled) {
+                "Biometric unlock is disabled in LockNest Settings."
+            } else {
+                availability.statusDetail
+            }
+        }
+    }
+
+    val canUsePrompt = availability.isStrongReady && availability.isLockNestBiometricEnabled
 
     AuthGradientContainer(modifier = modifier) {
         Box(
@@ -127,83 +141,112 @@ fun BiometricScreen(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                // Large Glowing Fingerprint Sensor Icon
                 Box(
                     modifier = Modifier
-                        .size(110.dp)
+                        .size(104.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .clickable { launchBiometricPrompt() },
+                        .background(LockeePrimaryBlue.copy(alpha = 0.16f))
+                        .clickable(enabled = canUsePrompt) { launchBiometricPrompt() },
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(86.dp)
+                            .size(80.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.18f)),
+                            .background(LockeePrimaryBlue.copy(alpha = 0.28f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Fingerprint,
-                            contentDescription = "Scan Fingerprint",
+                            contentDescription = "Scan Biometric",
                             tint = Color.White,
-                            modifier = Modifier.size(54.dp)
+                            modifier = Modifier.size(48.dp)
                         )
                     }
                 }
 
-                // Header Information
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = title,
-                        fontSize = 26.sp,
+                        fontSize = 25.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = subtitle,
-                        fontSize = 15.sp,
-                        color = Color.White.copy(alpha = 0.8f),
-                        textAlign = TextAlign.Center,
-                        lineHeight = 22.sp
-                    )
-                }
-
-                // Error Feedback Banner
-                if (authErrorText != null) {
-                    Text(
-                        text = authErrorText ?: "",
-                        color = LockeeRed,
+                        text = resolvedSubtitle,
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center
+                        color = LockeeTextSecondaryDark,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 20.sp
                     )
-                } else {
-                    Spacer(modifier = Modifier.height(18.dp))
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                if (authErrorText != null) {
+                    val isWarning = availability.strongStatus == BiometricHardwareStatus.NONE_ENROLLED
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = (if (isWarning) LockeeWarningYellow else LockeeRed).copy(alpha = 0.14f),
+                        border = BorderStroke(
+                            1.dp,
+                            (if (isWarning) LockeeWarningYellow else LockeeRed).copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = authErrorText ?: "",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
 
-                // Retry Button (if cancelled or error)
-                if (canAuthenticate) {
+                if (canUsePrompt) {
                     CustomWhiteButton(
-                        text = "Touch to Scan",
+                        text = if (isPromptRunning) "Waiting for Sensor..." else "Verify Biometrics",
+                        enabled = !isPromptRunning,
                         onClick = launchBiometricPrompt,
                         leadingIcon = Icons.Default.Fingerprint
                     )
+                } else if (availability.needsOsEnrollment) {
+                    OutlinedButton(
+                        onClick = { BiometricAuthManager.openBiometricEnrollmentSettings(context) },
+                        shape = RoundedCornerShape(28.dp),
+                        border = BorderStroke(1.dp, LockeeDarkBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            tint = LockeePrimaryBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Open Android Security Settings",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
 
-                // Fallback to PIN option
                 TextButton(
                     onClick = onFallbackToPin,
-                    modifier = Modifier.padding(top = 8.dp)
+                    modifier = Modifier.padding(top = 4.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -212,12 +255,12 @@ fun BiometricScreen(
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.85f),
+                            tint = Color.White.copy(alpha = 0.9f),
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = "Enter Master PIN instead",
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = Color.White.copy(alpha = 0.9f),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -227,4 +270,3 @@ fun BiometricScreen(
         }
     }
 }
-

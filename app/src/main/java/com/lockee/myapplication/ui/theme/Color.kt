@@ -4,35 +4,35 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
 // ============================================================================
-// FIGMA DESIGN SYSTEM TOKENS - LOCKEE
+// FIGMA DESIGN SYSTEM TOKENS - LOCKNEST
 // ============================================================================
 
 // --- Brand & Primary Blues ---
-val LockeePrimaryBlue = Color(0xFF1E60FF)
-val LockeePrimaryBlueDark = Color(0xFF1648C7)
-val LockeeNavy = Color(0xFF001D43)
-val LockeeNavyDark = Color(0xFF001432)
-val LockeeNavyDeep = Color(0xFF0A192F)
-val LockeeBlueAccent = Color(0xFF3880FF)
+val LockeePrimaryBlue = Color(0xFF377DFF)
+val LockeePrimaryBlueDark = Color(0xFF2563EB)
+val LockeeNavy = Color(0xFF0B1428)
+val LockeeNavyDark = Color(0xFF070E1C)
+val LockeeNavyDeep = Color(0xFF0B1428)
+val LockeeBlueAccent = Color(0xFF377DFF)
 val LockeeBlueSoft = Color(0xFFD6E4FF)
 
-// --- Light Theme Background & Surfaces (Figma: Light Blue Application BG) ---
+// --- Light Theme Background & Surfaces ---
 val LockeeLightBlueBg = Color(0xFFF0F5FF)
 val LockeeCardWhite = Color(0xFFFFFFFF)
 val LockeeCardSecondary = Color(0xFFE8F1FD)
 val LockeeCardBorder = Color(0xFFD9E6FB)
 
-// --- Dark Theme Background & Surfaces ---
-val LockeeDarkBg = Color(0xFF0A1224)
-val LockeeDarkSurface = Color(0xFF131F38)
-val LockeeDarkSurfaceVariant = Color(0xFF1B2C4E)
-val LockeeDarkBorder = Color(0xFF22365D)
+// --- Dark Theme Background & Surfaces (Hi-Fi Dark Navy Palette) ---
+val LockeeDarkBg = Color(0xFF0B1428)
+val LockeeDarkSurface = Color(0xFF14213A)
+val LockeeDarkSurfaceVariant = Color(0xFF1C2D4F)
+val LockeeDarkBorder = Color(0xFF263E6B)
 
 // --- Text Colors ---
 val LockeeTextPrimaryLight = Color(0xFF0B1B3D)
 val LockeeTextSecondaryLight = Color(0xFF5A6E8C)
-val LockeeTextPrimaryDark = Color(0xFFF1F5F9)
-val LockeeTextSecondaryDark = Color(0xFF94A3B8)
+val LockeeTextPrimaryDark = Color(0xFFFFFFFF)
+val LockeeTextSecondaryDark = Color(0xFF9FB2D1)
 val LockeeTextWhite = Color(0xFFFFFFFF)
 
 // --- Accent, Status & Feedback ---
@@ -47,21 +47,21 @@ val ButtonBlue = LockeePrimaryBlue
 val ButtonBluePressed = LockeePrimaryBlueDark
 val ButtonWhite = Color(0xFFFFFFFF)
 val ButtonWhiteText = LockeePrimaryBlue
-val KeypadButtonBg = Color(0x33FFFFFF)
-val KeypadButtonPressed = Color(0x55FFFFFF)
+val KeypadButtonBg = Color(0x26FFFFFF)
+val KeypadButtonPressed = Color(0x44FFFFFF)
 
 // --- Decorative Circles & Gradients ---
-val DecorativeCircleLight = Color(0x141E60FF)
-val DecorativeCircleDark = Color(0x14FFFFFF)
+val DecorativeCircleLight = Color(0x14377DFF)
+val DecorativeCircleDark = Color(0x16377DFF)
 
-// Auth Background Gradient (Blue gradient from Figma)
+// Auth & Creation Background Gradients (Clean Dark Navy & Blue)
 val AuthBackgroundGradient = Brush.radialGradient(
-    colors = listOf(Color(0xFF3700FF), Color(0xFF001D43)),
-    radius = 1200f
+    colors = listOf(Color(0xFF142F66), Color(0xFF0B1428)),
+    radius = 1400f
 )
 
 val AuthLinearGradient = Brush.verticalGradient(
-    colors = listOf(Color(0xFF1E60FF), Color(0xFF001D43))
+    colors = listOf(Color(0xFF122854), Color(0xFF0B1428))
 )
 
 // ============================================================================

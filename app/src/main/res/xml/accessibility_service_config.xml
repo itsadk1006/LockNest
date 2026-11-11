@@ -4,5 +4,5 @@
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews"
     android:canRetrieveWindowContent="true"
-    android:label="Lockee Protector"
+    android:label="LockNest Protector"
     android:notificationTimeout="0" />

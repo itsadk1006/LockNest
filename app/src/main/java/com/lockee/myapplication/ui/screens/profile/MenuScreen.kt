@@ -30,24 +30,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lockee.myapplication.R
-import com.lockee.myapplication.ui.theme.ThemeManager
+import com.lockee.myapplication.ui.theme.AuthBackgroundGradient
 
 @Composable
 fun MenuScreen(selected: Int = 0) {
     val context = LocalContext.current
 
-    val isDark = ThemeManager.isDarkMode(context)
-
-    val gradientBrush = Brush.radialGradient(
-        colors = listOf(Color(0xFF3700FF), Color(0xFF001D43)),
-        radius = 1500f,
-        center = androidx.compose.ui.geometry.Offset(500f, 0f)
-    )
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(gradientBrush)
+            .background(AuthBackgroundGradient)
     ) {
         Row(
             modifier = Modifier

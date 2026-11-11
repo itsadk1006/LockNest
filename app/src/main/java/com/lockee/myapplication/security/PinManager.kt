@@ -2,6 +2,7 @@ package com.lockee.myapplication.security
 
 import android.content.Context
 import java.security.MessageDigest
+import java.security.SecureRandom
 
 object PinManager {
 
@@ -22,7 +23,7 @@ object PinManager {
         prefs.edit()
             .putString(PIN_KEY, hash.toHexString())
             .putString(SALT_KEY, salt.toHexString())
-            .apply()
+            .commit()
     }
 
     fun verifyPin(context: Context, pin: String): Boolean {
@@ -34,14 +35,26 @@ object PinManager {
             return false
         }
 
-        val salt = storedSalt.hexToByteArray()
-        val hash = hashPin(pin, salt)
-
-        return storedHash == hash.toHexString()
+        return verifyPinHash(pin, storedSalt, storedHash)
     }
-    
+
+    fun createSaltAndHash(pin: String): Pair<String, String> {
+        val salt = generateSalt()
+        val hash = hashPin(pin, salt)
+        return salt.toHexString() to hash.toHexString()
+    }
+
+    fun verifyPinHash(pin: String, saltHex: String, expectedHashHex: String): Boolean {
+        if (saltHex.isEmpty() || expectedHashHex.isEmpty() || saltHex.length % 2 != 0) {
+            return false
+        }
+        val salt = saltHex.hexToByteArray()
+        val hash = hashPin(pin, salt)
+        return MessageDigest.isEqual(expectedHashHex.lowercase().toByteArray(), hash.toHexString().toByteArray())
+    }
+
     private fun generateSalt(): ByteArray {
-        return java.security.SecureRandom().generateSeed(16)
+        return SecureRandom().generateSeed(16)
     }
 
     private fun hashPin(pin: String, salt: ByteArray): ByteArray {
@@ -52,7 +65,7 @@ object PinManager {
 
     private fun ByteArray.toHexString(): String =
         joinToString(separator = "") { eachByte -> "%02x".format(eachByte) }
-    
+
     private fun String.hexToByteArray(): ByteArray {
         val len = length
         val data = ByteArray(len / 2)

@@ -8,7 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -61,7 +61,7 @@ fun TermsAndConditionsScreen() {
                             activity?.finish()
                         }) {
                             Icon(
-                                Icons.Default.ArrowBack,
+                                Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back",
                                 tint = textColor,
                                 modifier = Modifier.size(28.dp)
@@ -106,13 +106,13 @@ fun TermsAndConditionsScreen() {
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Welcome to Lockee. These terms and conditions outline the rules and regulations for the use of our application."
+                            text = "Welcome to LockNest. These terms and conditions outline the rules and regulations for the use of our application."
                                     + "\n\n" +
-                                    "By accessing this app, we assume you accept these terms and conditions. Do not continue to use Lockee if you do not agree to all of the terms and conditions stated on this page."
+                                    "By accessing this app, we assume you accept these terms and conditions. Do not continue to use LockNest if you do not agree to all of the terms and conditions stated on this page."
                                     + "\n\n" +
                                     "1. License to Use"
                                     + "\n" +
-                                    "Unless otherwise stated, Lockee and/or its licensors own the intellectual property rights for all material on Lockee. You may access this from Lockee for your own personal use subjected to restrictions set in these terms and conditions."
+                                    "Unless otherwise stated, LockNest and/or its licensors own the intellectual property rights for all material on LockNest. You may access this from LockNest for your own personal use subjected to restrictions set in these terms and conditions."
                                     + "\n\n" +
                                     "2. User Responsibility"
                                     + "\n" +
@@ -120,7 +120,7 @@ fun TermsAndConditionsScreen() {
                                     + "\n\n" +
                                     "3. Limitation of Liability"
                                     + "\n" +
-                                    "In no event shall Lockee, nor any of its officers, directors and employees, be held liable for anything arising out of or in any way connected with your use of this app. The app is provided \"as is,\" without any warranties, and you use it at your own risk."
+                                    "In no event shall LockNest, nor any of its officers, directors and employees, be held liable for anything arising out of or in any way connected with your use of this app. The app is provided \"as is,\" without any warranties, and you use it at your own risk."
                                     + "\n\n" +
                                     "4. Governing Law"
                                     + "\n" +

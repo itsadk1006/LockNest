@@ -21,6 +21,10 @@ object LockStateManager {
         sessionUnlocked.remove(packageName)
     }
 
+    fun clearSessions(packageNames: Collection<String>) {
+        sessionUnlocked.removeAll(packageNames.toSet())
+    }
+
     fun clearAllSessions() {
         sessionUnlocked.clear()
     }

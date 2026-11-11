@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,48 +18,44 @@ import androidx.compose.ui.unit.dp
 import com.lockee.myapplication.ui.theme.AuthBackgroundGradient
 import com.lockee.myapplication.ui.theme.DecorativeCircleDark
 import com.lockee.myapplication.ui.theme.DecorativeCircleLight
+import com.lockee.myapplication.ui.theme.LockeeDarkBg
 
 /**
- * Renders circular decorative patterns as specified in the Figma designs.
- * Creates elegant ambient depth with translucent circular layers.
+ * Renders an opaque theme background with subtle circular ambient patterns.
+ * Guarantees no underlying window background or old splash asset bleeds through.
  */
 @Composable
 fun CircularPatternBackground(
     modifier: Modifier = Modifier,
-    isDarkTheme: Boolean = false,
+    isDarkTheme: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val baseBackground = MaterialTheme.colorScheme.background
     val circleColor = if (isDarkTheme) DecorativeCircleDark else DecorativeCircleLight
 
-    Box(modifier = modifier.fillMaxSize()) {
-        // Top-right ambient circle
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(baseBackground)
+    ) {
+        // Top-right subtle ambient circle
         Box(
             modifier = Modifier
-                .size(260.dp)
-                .offset(x = 100.dp, y = (-60).dp)
+                .size(240.dp)
+                .offset(x = 96.dp, y = (-70).dp)
                 .clip(CircleShape)
                 .background(circleColor)
                 .align(Alignment.TopEnd)
         )
 
-        // Middle-left ambient circle
+        // Bottom-left subtle ambient circle
         Box(
             modifier = Modifier
-                .size(200.dp)
-                .offset(x = (-80).dp, y = 140.dp)
-                .clip(CircleShape)
-                .background(circleColor.copy(alpha = 0.08f))
-                .align(Alignment.CenterStart)
-        )
-
-        // Bottom-right ambient circle
-        Box(
-            modifier = Modifier
-                .size(320.dp)
-                .offset(x = 120.dp, y = 100.dp)
+                .size(280.dp)
+                .offset(x = (-110).dp, y = 110.dp)
                 .clip(CircleShape)
                 .background(circleColor.copy(alpha = 0.06f))
-                .align(Alignment.BottomEnd)
+                .align(Alignment.BottomStart)
         )
 
         content()
@@ -66,8 +63,8 @@ fun CircularPatternBackground(
 }
 
 /**
- * Dedicated full-screen container with the signature Blue Gradient Authentication background
- * and subtle circular decorative elements.
+ * Dedicated full-screen container with the dark navy / blue gradient background
+ * and subtle circular decorative elements for auth, PIN, recovery, and creation screens.
  */
 @Composable
 fun AuthGradientContainer(
@@ -78,29 +75,29 @@ fun AuthGradientContainer(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .background(LockeeDarkBg)
             .background(gradient)
     ) {
         // Subtle top glowing decorative circle
         Box(
             modifier = Modifier
-                .size(300.dp)
-                .offset(x = (-60).dp, y = (-80).dp)
+                .size(280.dp)
+                .offset(x = (-70).dp, y = (-80).dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.04f))
+                .background(Color(0xFF377DFF).copy(alpha = 0.08f))
                 .align(Alignment.TopStart)
         )
 
         // Subtle bottom decorative circle
         Box(
             modifier = Modifier
-                .size(340.dp)
-                .offset(x = 100.dp, y = 80.dp)
+                .size(320.dp)
+                .offset(x = 100.dp, y = 90.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.03f))
+                .background(Color(0xFF377DFF).copy(alpha = 0.06f))
                 .align(Alignment.BottomEnd)
         )
 
         content()
     }
 }
-

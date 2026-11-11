@@ -68,8 +68,8 @@ fun EnableServiceCard(
 
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                "To lock apps, enable the Lockee Accessibility Service in your phone's settings.",
-                color = Color.Black,
+                "To lock apps, enable the LockNest Accessibility Services in your phone's settings.",
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                 fontSize = 14.sp
             )
             Spacer(modifier = Modifier.height(12.dp))

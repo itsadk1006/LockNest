@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsNone
@@ -102,6 +103,15 @@ fun NotificationsScreen(
             val (title, message, isAlert, icon) = when {
                 entry.appName == "Master PIN Updated" -> {
                     NotificationEventMeta("Master PIN Updated", "The master passcode was securely updated.", false, Icons.Default.LockReset)
+                }
+                entry.appName == "Master PIN Recovered" -> {
+                    NotificationEventMeta("Master PIN Recovered", "Master passcode was reset after device identity verification.", false, Icons.Default.LockReset)
+                }
+                entry.appName == "Biometrics Updated" -> {
+                    NotificationEventMeta("Biometrics Updated", "Biometric unlock was verified and enabled for LockNest.", false, Icons.Default.Fingerprint)
+                }
+                entry.appName == "Biometrics Disabled" -> {
+                    NotificationEventMeta("Biometrics Disabled", "Biometric unlock was turned off in Settings.", false, Icons.Default.Fingerprint)
                 }
                 entry.appName == "Profile Created" -> {
                     NotificationEventMeta("Profile Created", "Profile '${entry.profileName}' was created.", false, Icons.Default.AddCircle)

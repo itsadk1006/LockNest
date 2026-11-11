@@ -53,16 +53,12 @@ fun ProfileCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val cardBackground = if (isActive) {
-        MaterialTheme.colorScheme.surface
-    } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
-    }
+    val cardBackground = MaterialTheme.colorScheme.surface
 
     val cardBorder = if (isActive) {
         BorderStroke(1.5.dp, LockeePrimaryBlue)
     } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
     }
 
     Card(
@@ -125,7 +121,7 @@ fun ProfileCard(
                     Text(
                         text = appText,
                         fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

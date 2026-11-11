@@ -3,7 +3,6 @@ package com.lockee.myapplication.ui.screens.profile
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -40,12 +39,13 @@ import com.github.skydoves.colorpicker.compose.BrightnessSlider
 import com.github.skydoves.colorpicker.compose.HsvColorPicker
 import com.github.skydoves.colorpicker.compose.rememberColorPickerController
 import com.lockee.myapplication.R
-import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.ProfileManager
-import com.lockee.myapplication.security.model.ActivityLogEntry
+import com.lockee.myapplication.security.RenameProfileResult
 import com.lockee.myapplication.security.model.LockedApp
 import com.lockee.myapplication.security.model.Profile
 import com.lockee.myapplication.ui.components.CircularPatternBackground
+import com.lockee.myapplication.ui.theme.LockeePrimaryBlue
+import com.lockee.myapplication.ui.theme.LockeeRed
 import com.lockee.myapplication.ui.theme.ThemeManager
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -56,17 +56,19 @@ fun ProfileManagerScreen(profileName: String) {
     val activity = context as? Activity
     val isDark = ThemeManager.isDarkMode(context)
 
-    var allProfiles by remember { mutableStateOf(ProfileManager.getProfiles(context)) }
+    var allProfiles by remember { mutableStateOf<List<Profile>>(ProfileManager.getProfiles(context)) }
     var profile by remember { mutableStateOf(allProfiles.find { it.name == profileName }) }
     var apps by remember { mutableStateOf(profile?.lockedApps ?: emptyList()) }
     var name by remember { mutableStateOf(profile?.name ?: profileName) }
 
     var showColorDialog by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var showSecureDeleteFlow by remember { mutableStateOf(false) }
 
     var selectedColor by remember {
-        mutableStateOf(profile?.color?.let { if (it == 0) Color(0xFF1E60FF) else Color(it) } ?: Color(0xFF1E60FF))
+        mutableStateOf(
+            profile?.color?.let { if (it == 0) LockeePrimaryBlue else Color(it) } ?: LockeePrimaryBlue
+        )
     }
     val prevColor = remember { mutableStateOf(selectedColor) }
 
@@ -74,7 +76,8 @@ fun ProfileManagerScreen(profileName: String) {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            val selectedPackages = result.data?.getStringArrayListExtra("extra_selected_apps") ?: return@rememberLauncherForActivityResult
+            val selectedPackages = result.data?.getStringArrayListExtra("extra_selected_apps")
+                ?: return@rememberLauncherForActivityResult
             val updatedApps = selectedPackages.mapNotNull {
                 try {
                     val appInfo = pm.getApplicationInfo(it, 0)
@@ -82,20 +85,35 @@ fun ProfileManagerScreen(profileName: String) {
                         packageName = it,
                         appName = appInfo.loadLabel(pm).toString()
                     )
-                } catch (_: PackageManager.NameNotFoundException) { null }
+                } catch (_: PackageManager.NameNotFoundException) {
+                    null
+                }
             }
             val updatedProfiles = ProfileManager.getProfiles(context).map {
                 if (it.name == name) it.copy(lockedApps = updatedApps) else it
             }
             ProfileManager.saveProfiles(context, updatedProfiles)
-            allProfiles = updatedProfiles as MutableList<Profile>
+            allProfiles = updatedProfiles
             profile = updatedProfiles.find { it.name == name }
             apps = profile?.lockedApps ?: emptyList()
         }
     }
 
+    if (showSecureDeleteFlow) {
+        SecureDeleteProfileFlow(
+            profileName = name,
+            appCount = apps.size,
+            onCancel = { showSecureDeleteFlow = false },
+            onDeletionComplete = {
+                activity?.setResult(Activity.RESULT_OK)
+                activity?.finish()
+            }
+        )
+        return
+    }
+
     val primaryTextColor = MaterialTheme.colorScheme.onBackground
-    val secondaryTextColor = MaterialTheme.colorScheme.onSurface
+    val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
     val cardColor = MaterialTheme.colorScheme.surface
     val deleteButtonColor = MaterialTheme.colorScheme.error
 
@@ -140,7 +158,7 @@ fun ProfileManagerScreen(profileName: String) {
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = cardColor),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
                 ) {
                     Column(
                         modifier = Modifier
@@ -201,7 +219,7 @@ fun ProfileManagerScreen(profileName: String) {
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = cardColor),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
                 ) {
                     Column(
                         modifier = Modifier
@@ -222,7 +240,7 @@ fun ProfileManagerScreen(profileName: String) {
                             Text(
                                 text = "${apps.size} selected",
                                 fontSize = 14.sp,
-                                color = secondaryTextColor.copy(alpha = 0.7f),
+                                color = secondaryTextColor,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -245,7 +263,7 @@ fun ProfileManagerScreen(profileName: String) {
                                     ) {
                                         Text(
                                             text = "No apps selected for this profile yet",
-                                            color = secondaryTextColor.copy(alpha = 0.6f),
+                                            color = secondaryTextColor,
                                             fontSize = 14.sp
                                         )
                                     }
@@ -266,9 +284,9 @@ fun ProfileManagerScreen(profileName: String) {
                     }
                 }
 
-                // Delete Profile Button
+                // Delete Profile Button (triggers 4-step authenticated deletion flow)
                 Button(
-                    onClick = { showDeleteDialog = true },
+                    onClick = { showSecureDeleteFlow = true },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 12.dp)
@@ -293,79 +311,87 @@ fun ProfileManagerScreen(profileName: String) {
         }
     }
 
-    if (showDeleteDialog) {
-        PremiumAlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = "Delete Profile",
-            text = "Are you sure you want to delete profile '$name'? This action cannot be undone.",
-            confirmButtonText = "Delete",
-            onConfirm = {
-                val newProfiles = allProfiles.filter { it.name != name }
-                ProfileManager.saveProfiles(context, newProfiles)
-                if (ProfileManager.getActiveProfile(context)?.name == name) {
-                    ProfileManager.setActiveProfile(context, null)
-                }
-                ActivityLogManager.logEvent(
-                    context,
-                    ActivityLogEntry(
-                        profileName = name,
-                        appName = "Profile Deleted",
-                        packageName = context.packageName,
-                        timestamp = System.currentTimeMillis(),
-                        successful = true
-                    )
-                )
-                Toast.makeText(context, "Profile '$name' deleted", Toast.LENGTH_SHORT).show()
-                activity?.finish()
-            },
-            isDestructive = true
-        )
-    }
-
     if (showNameDialog) {
         var newName by remember { mutableStateOf(name) }
-        PremiumAlertDialog(
+        var renameError by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            containerColor = MaterialTheme.colorScheme.surface,
             onDismissRequest = { showNameDialog = false },
-            title = "Edit Profile Name",
-            confirmButtonText = "Save",
-            onConfirm = {
-                val oldName = name
-                val trimmedName = newName.trim()
-                if (trimmedName.isNotEmpty()) {
-                    name = trimmedName
-                    val updated = ProfileManager.getProfiles(context).map {
-                        if (it.name == oldName) it.copy(name = trimmedName) else it
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text(
+                    "Edit Profile Name",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = {
+                            newName = it
+                            renameError = null
+                        },
+                        label = { Text("Profile Name") },
+                        isError = renameError != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedLabelColor = MaterialTheme.colorScheme.primary,
+                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            cursorColor = MaterialTheme.colorScheme.primary
+                        )
+                    )
+                    if (renameError != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = renameError ?: "",
+                            color = LockeeRed,
+                            fontSize = 12.sp
+                        )
                     }
-                    ProfileManager.saveProfiles(context, updated)
-                    if (ProfileManager.getActiveProfile(context)?.name == oldName) {
-                        ProfileManager.setActiveProfile(context, trimmedName)
-                    }
-                    allProfiles = updated as MutableList<Profile>
-                    profile = updated.find { it.name == trimmedName }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when (val result = ProfileManager.renameProfile(context, name, newName)) {
+                            is RenameProfileResult.Success -> {
+                                name = result.updatedProfile.name
+                                allProfiles = ProfileManager.getProfiles(context)
+                                profile = result.updatedProfile
+                                showNameDialog = false
+                            }
+                            is RenameProfileResult.Failure -> {
+                                renameError = result.errorMessage
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNameDialog = false }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurface)
                 }
             }
-        ) {
-            OutlinedTextField(
-                value = newName,
-                onValueChange = { newName = it },
-                label = { Text("Profile Name") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 16.dp),
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                    focusedLabelColor = MaterialTheme.colorScheme.primary,
-                    unfocusedLabelColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                    cursorColor = MaterialTheme.colorScheme.primary
-                )
-            )
-        }
+        )
     }
 
     if (showColorDialog) {
@@ -397,13 +423,12 @@ fun ProfileManagerScreen(profileName: String) {
             confirmButton = {
                 Button(
                     onClick = {
-                        profile?.let { currentProfile ->
-                            val updatedProfiles = allProfiles.map { p ->
-                                if (p.name == currentProfile.name) p.copy(color = selectedColor.toArgb()) else p
-                            }
-                            ProfileManager.saveProfiles(context, updatedProfiles)
-                            allProfiles = updatedProfiles as MutableList<Profile>
+                        val updatedProfiles = ProfileManager.getProfiles(context).map { p ->
+                            if (p.name == name) p.copy(color = selectedColor.toArgb()) else p
                         }
+                        ProfileManager.saveProfiles(context, updatedProfiles)
+                        allProfiles = updatedProfiles
+                        profile = updatedProfiles.find { it.name == name }
                         prevColor.value = selectedColor
                         showColorDialog = false
                     },
@@ -439,7 +464,7 @@ private fun ChipButton(
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = MaterialTheme.colorScheme.primary
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Icon(
@@ -494,7 +519,7 @@ fun EditAppsIcon(onClick: () -> Unit) {
             modifier = Modifier
                 .size(iconSize)
                 .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
@@ -513,47 +538,4 @@ fun EditAppsIcon(onClick: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurface
         )
     }
-}
-
-@Composable
-fun PremiumAlertDialog(
-    onDismissRequest: () -> Unit,
-    title: String,
-    text: String? = null,
-    confirmButtonText: String,
-    onConfirm: () -> Unit,
-    isDestructive: Boolean = false,
-    content: @Composable (() -> Unit)? = null
-) {
-    AlertDialog(
-        containerColor = MaterialTheme.colorScheme.surface,
-        onDismissRequest = onDismissRequest,
-        shape = RoundedCornerShape(24.dp),
-        title = { Text(title, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface) },
-        text = {
-            Column {
-                if (text != null) {
-                    Text(text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
-                }
-                content?.invoke()
-            }
-        },
-        confirmButton = {
-            val buttonColors = if (isDestructive) {
-                ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White)
-            } else {
-                ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
-            }
-            Button(
-                onClick = { onConfirm(); onDismissRequest() },
-                colors = buttonColors,
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(confirmButtonText)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismissRequest) { Text("Cancel", color = MaterialTheme.colorScheme.onSurface) }
-        }
-    )
 }

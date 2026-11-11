@@ -120,14 +120,14 @@ fun AboutScreen() {
 
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "© 2025 damera corp.",
-                                color = textColor,
+                                text = "© 2025 LockNest",
+                                color = cardTextColor,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp
                             )
                             Text(
                                 text = "All Rights Reserved",
-                                color = textColor,
+                                color = cardTextColor.copy(alpha = 0.75f),
                                 fontSize = 14.sp
                             )
                         }

@@ -78,7 +78,6 @@ dependencies {
 
     // --- Colour Wheel ---
     implementation("com.github.skydoves:colorpicker-compose:1.0.6")
-    implementation("androidx.biometric:biometric:1.2.0-alpha05")
     implementation("androidx.core:core-splashscreen:1.0.1")
 }
 

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer security shield -->
+    <path
+        android:fillColor="#377DFF"
+        android:pathData="M54,24 L78,34.5 V52.5 C78,68 67.8,81.8 54,86 C40.2,81.8 30,68 30,52.5 V34.5 L54,24 Z" />
+    <!-- Inner dark navy shield inset -->
+    <path
+        android:fillColor="#14213A"
+        android:pathData="M54,29.5 L72.5,37.8 V52.5 C72.5,64.8 64.5,76 54,79.8 C43.5,76 35.5,64.8 35.5,52.5 V37.8 L54,29.5 Z" />
+    <!-- Padlock shackle -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M47,50 V45 C47,41.1 50.1,38 54,38 C57.9,38 61,41.1 61,45 V50"
+        android:strokeWidth="3.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <!-- Padlock body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M45.5,50 H62.5 C64.2,50 65.5,51.3 65.5,53 V64.5 C65.5,66.2 64.2,67.5 62.5,67.5 H45.5 C43.8,67.5 42.5,66.2 42.5,64.5 V53 C42.5,51.3 43.8,50 45.5,50 Z" />
+    <!-- Keyhole accent -->
+    <path
+        android:fillColor="#377DFF"
+        android:pathData="M54,55.2 A2.4,2.4 0 1,1 53.99,55.2 Z M52.7,58.5 H55.3 L55.8,63 H52.2 Z" />
+</vector>

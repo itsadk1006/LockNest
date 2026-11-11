@@ -67,6 +67,14 @@ fun SettingsScreen(
     var showRevokeConfirmDialog by remember { mutableStateOf(false) }
     var showRevokeSuccessDialog by remember { mutableStateOf(false) }
     var showClearDataDialog by remember { mutableStateOf(false) }
+    var showUpdateBiometricsFlow by remember { mutableStateOf(false) }
+
+    if (showUpdateBiometricsFlow) {
+        UpdateBiometricsFlow(
+            onDismiss = { showUpdateBiometricsFlow = false }
+        )
+        return
+    }
 
     val appSelectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -316,7 +324,16 @@ fun SettingsScreen(
                             }
                         )
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                        SettingsRow(
+                            title = "Update Biometrics",
+                            icon = Icons.Default.Fingerprint,
+                            subtitle = "Verify or manage biometric unlock status",
+                            onClick = { showUpdateBiometricsFlow = true }
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
                         SettingsRow(
                             title = "Revoke Permissions",
@@ -607,7 +624,7 @@ fun SettingsRow(
                     Text(
                         text = subtitle,
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
