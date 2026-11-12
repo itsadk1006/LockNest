@@ -44,7 +44,7 @@ class HttpEmailVerificationBackend(
             if (conn.responseCode in 200..299) {
                 BackendStatus.READY
             } else {
-                BackendStatus.UNAVAILABLE
+                BackendStatus.NETWORK_UNAVAILABLE
             }
         } catch (_: Exception) {
             BackendStatus.NETWORK_UNAVAILABLE
