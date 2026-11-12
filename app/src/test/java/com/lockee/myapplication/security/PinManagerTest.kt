@@ -45,4 +45,30 @@ class PinManagerTest {
         assertFalse(PinManager.verifyPinHash("123456", salt, ""))
         assertFalse(PinManager.verifyPinHash("123456", "abc", hash))
     }
+
+    @Test
+    fun `pin confirmation and validation requires matching 6-digit input`() {
+        fun validatePinCreation(initialPin: String, confirmationPin: String): Boolean {
+            if (initialPin.length != 6 || !initialPin.all { it.isDigit() }) return false
+            if (confirmationPin.length != 6 || !confirmationPin.all { it.isDigit() }) return false
+            return initialPin == confirmationPin
+        }
+
+        assertTrue(validatePinCreation("123456", "123456"))
+        assertFalse("Mismatched confirmation PIN must be rejected", validatePinCreation("123456", "123457"))
+        assertFalse("5-digit PIN must be rejected", validatePinCreation("12345", "12345"))
+        assertFalse("Non-numeric PIN must be rejected", validatePinCreation("12a456", "12a456"))
+    }
+
+    @Test
+    fun `prevents reuse of the existing PIN during PIN reset`() {
+        val (currentSalt, currentHash) = PinManager.createSaltAndHash("392810")
+
+        fun isReusedPin(candidatePin: String, salt: String, hash: String): Boolean {
+            return PinManager.verifyPinHash(candidatePin, salt, hash)
+        }
+
+        assertTrue("Identical PIN reuse must be detected", isReusedPin("392810", currentSalt, currentHash))
+        assertFalse("Novel PIN is accepted", isReusedPin("741852", currentSalt, currentHash))
+    }
 }

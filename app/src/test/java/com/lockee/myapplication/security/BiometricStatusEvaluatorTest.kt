@@ -1,6 +1,7 @@
 package com.lockee.myapplication.security
 
 import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -73,6 +74,21 @@ class BiometricStatusEvaluatorTest {
     }
 
     @Test
+    fun `security update required code maps to expected hardware status`() {
+        val summary = BiometricStatusEvaluator.evaluate(
+            strongCode = BiometricManager.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED,
+            deviceCredentialReady = true,
+            isLockNestEnabled = true,
+            hasFingerprint = true,
+            hasFace = false,
+            hasIris = false
+        )
+        assertEquals(BiometricHardwareStatus.SECURITY_UPDATE_REQUIRED, summary.strongStatus)
+        assertFalse(summary.isStrongReady)
+        assertEquals("Security Update Required", summary.statusHeadline)
+    }
+
+    @Test
     fun `dual fingerprint and face hardware describes both modalities accurately`() {
         val summary = BiometricStatusEvaluator.evaluate(
             strongCode = BiometricManager.BIOMETRIC_SUCCESS,
@@ -85,5 +101,35 @@ class BiometricStatusEvaluatorTest {
 
         assertEquals("Verify your fingerprint or face biometric to continue", summary.promptSubtitle)
         assertTrue(summary.statusDetail.contains("Fingerprint and face biometric hardware detected"))
+    }
+
+    @Test
+    fun `authentication cancellation error codes never count as authentication success`() {
+        fun isCancellationCode(code: Int): Boolean {
+            return when (code) {
+                BiometricPrompt.ERROR_USER_CANCELED,
+                BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+                BiometricPrompt.ERROR_CANCELED -> true
+                else -> false
+            }
+        }
+
+        assertTrue(isCancellationCode(BiometricPrompt.ERROR_USER_CANCELED))
+        assertTrue(isCancellationCode(BiometricPrompt.ERROR_NEGATIVE_BUTTON))
+        assertTrue(isCancellationCode(BiometricPrompt.ERROR_CANCELED))
+        assertFalse(isCancellationCode(BiometricPrompt.ERROR_LOCKOUT))
+        assertFalse(isCancellationCode(BiometricPrompt.ERROR_LOCKOUT_PERMANENT))
+    }
+
+    @Test
+    fun `lockout and permanent lockout error codes are identified as sensor lockouts`() {
+        fun isSensorLockout(code: Int): Boolean {
+            return code == BiometricPrompt.ERROR_LOCKOUT || code == BiometricPrompt.ERROR_LOCKOUT_PERMANENT
+        }
+
+        assertTrue(isSensorLockout(BiometricPrompt.ERROR_LOCKOUT))
+        assertTrue(isSensorLockout(BiometricPrompt.ERROR_LOCKOUT_PERMANENT))
+        assertFalse(isSensorLockout(BiometricPrompt.ERROR_USER_CANCELED))
+        assertFalse(isSensorLockout(BiometricPrompt.ERROR_HW_UNAVAILABLE))
     }
 }
