@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
+import com.lockee.myapplication.security.recovery.AccountSecurityManager
 import com.lockee.myapplication.ui.screens.resetpin.ResetPinActivity
 
 class LockeeApp : Application() {
@@ -21,9 +22,12 @@ class LockeeApp : Application() {
             }
 
             override fun onActivityResumed(activity: Activity) {
-                // Do not intercept the LockScreen or PIN recovery/reset activity
-                if (activity !is LockScreenActivity && activity !is ResetPinActivity && !LockStateManager.isLockeeUnlocked()) {
-
+                // Do not intercept the LockScreen or PIN recovery/reset activity, and do not intercept before initial security setup is completed
+                if (activity !is LockScreenActivity &&
+                    activity !is ResetPinActivity &&
+                    AccountSecurityManager.isSecuritySetupComplete(this@LockeeApp) &&
+                    !LockStateManager.isLockeeUnlocked()
+                ) {
                     val intent = Intent(activity, LockScreenActivity::class.java).apply {
                         putExtra("LOCKED_APP_PACKAGE", packageName)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

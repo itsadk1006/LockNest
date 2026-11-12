@@ -12,8 +12,8 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.lockee.myapplication.security.PinManager
-import com.lockee.myapplication.ui.screens.auth.PinSetupScreen
+import com.lockee.myapplication.security.recovery.AccountSecurityManager
+import com.lockee.myapplication.ui.screens.auth.SecuritySetupScreen
 import com.lockee.myapplication.ui.screens.profile.ProfileScreen
 import com.lockee.myapplication.ui.theme.LockeeTheme
 import com.lockee.myapplication.ui.theme.ThemeManager
@@ -37,12 +37,15 @@ class MainActivity : FragmentActivity() {
             }
 
             LockeeTheme(darkTheme = isDark) {
-                var isPinConfigured by remember { mutableStateOf(PinManager.isPinSet(this)) }
+                var isSecuritySetupCompleted by remember {
+                    mutableStateOf(AccountSecurityManager.isSecuritySetupComplete(this))
+                }
 
-                if (!isPinConfigured) {
-                    PinSetupScreen(
-                        onPinSetupComplete = {
-                            isPinConfigured = true
+                if (!isSecuritySetupCompleted) {
+                    SecuritySetupScreen(
+                        onSetupComplete = {
+                            LockStateManager.setLockeeUnlocked(true)
+                            isSecuritySetupCompleted = true
                         }
                     )
                 } else {

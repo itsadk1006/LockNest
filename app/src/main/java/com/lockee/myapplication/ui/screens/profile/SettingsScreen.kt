@@ -44,7 +44,10 @@ import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.ProfileManager
 import com.lockee.myapplication.security.model.ActivityLogEntry
 import com.lockee.myapplication.security.model.LockedApp
+import com.lockee.myapplication.security.recovery.AccountSecurityManager
+import com.lockee.myapplication.security.recovery.BackendConfig
 import com.lockee.myapplication.ui.components.CircularPatternBackground
+import com.lockee.myapplication.ui.components.CustomTextField
 import com.lockee.myapplication.ui.screens.about.AboutActivity
 import com.lockee.myapplication.ui.screens.menu.MenuActivity
 import com.lockee.myapplication.ui.screens.resetpin.ResetPinActivity
@@ -68,6 +71,8 @@ fun SettingsScreen(
     var showRevokeSuccessDialog by remember { mutableStateOf(false) }
     var showClearDataDialog by remember { mutableStateOf(false) }
     var showUpdateBiometricsFlow by remember { mutableStateOf(false) }
+    var showBackendConfigDialog by remember { mutableStateOf(false) }
+    var backendUrlInput by remember { mutableStateOf(BackendConfig.getBaseUrl(context)) }
 
     if (showUpdateBiometricsFlow) {
         UpdateBiometricsFlow(
@@ -327,6 +332,39 @@ fun SettingsScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
                         SettingsRow(
+                            title = "Forgot PIN / Recovery",
+                            icon = Icons.Default.Email,
+                            subtitle = "Recover Master PIN via verified email OTP",
+                            onClick = {
+                                val intent = Intent(context, ResetPinActivity::class.java).apply {
+                                    putExtra("IS_RECOVERY", true)
+                                    putExtra("FROM_LOCK_SCREEN", false)
+                                }
+                                context.startActivity(intent)
+                            }
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                        val currentRecoveryEmail = remember { AccountSecurityManager.getRegisteredEmail(context) }
+                        val isBackendReady = remember { BackendConfig.isConfigured(context) }
+                        SettingsRow(
+                            title = "Recovery Backend & Email",
+                            icon = Icons.Default.Security,
+                            subtitle = if (currentRecoveryEmail != null) {
+                                "$currentRecoveryEmail • ${if (isBackendReady) "Backend Ready" else "Backend Unconfigured"}"
+                            } else {
+                                if (isBackendReady) "Backend Ready (No email registered)" else "No verification backend configured"
+                            },
+                            onClick = {
+                                backendUrlInput = BackendConfig.getBaseUrl(context)
+                                showBackendConfigDialog = true
+                            }
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                        SettingsRow(
                             title = "Update Biometrics",
                             icon = Icons.Default.Fingerprint,
                             subtitle = "Verify or manage biometric unlock status",
@@ -577,6 +615,72 @@ fun SettingsScreen(
             containerColor = MaterialTheme.colorScheme.surface
         )
     }
+
+    // --- DIALOG 4: RECOVERY BACKEND CONFIGURATION ---
+    if (showBackendConfigDialog) {
+        AlertDialog(
+            onDismissRequest = { showBackendConfigDialog = false },
+            title = {
+                Text(
+                    text = "Recovery Backend Settings",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 19.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val regEmail = AccountSecurityManager.getRegisteredEmail(context) ?: "None registered"
+                    val isVerified = AccountSecurityManager.isEmailVerified(context)
+                    Text(
+                        text = "Recovery Email: $regEmail (${if (isVerified) "Verified" else "Unverified"})",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Configure the base URL of your LockNest verification REST API (e.g. https://api.locknest.app):",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 18.sp
+                    )
+                    CustomTextField(
+                        value = backendUrlInput,
+                        onValueChange = { backendUrlInput = it },
+                        placeholder = "https://your-api.domain.com",
+                        singleLine = true,
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        BackendConfig.setBaseUrl(context, backendUrlInput)
+                        showBackendConfigDialog = false
+                        Toast.makeText(context, "Backend URL saved successfully.", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Save", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showBackendConfigDialog = false },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Cancel")
+                }
+            },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    }
 }
 
 @Composable
@@ -659,7 +763,9 @@ private fun fallbackManualClear(context: Context, activity: Activity?) {
         "lockee_profile_prefs",
         "blocked_apps",
         "rate_limit_prefs",
-        "lockee_activity_log_prefs"
+        "lockee_activity_log_prefs",
+        "locknest_security_account_prefs",
+        "locknest_backend_prefs"
     ).forEach { prefName ->
         context.getSharedPreferences(prefName, Context.MODE_PRIVATE).edit().clear().commit()
     }

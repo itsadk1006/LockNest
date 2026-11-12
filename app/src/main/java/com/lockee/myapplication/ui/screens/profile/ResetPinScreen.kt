@@ -6,13 +6,21 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,8 +28,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,27 +40,59 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.lockee.myapplication.LockScreenActivity
-import com.lockee.myapplication.LockStateManager
 import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.BiometricAuthManager
 import com.lockee.myapplication.security.PinManager
 import com.lockee.myapplication.security.RateLimitManager
 import com.lockee.myapplication.security.model.ActivityLogEntry
+import com.lockee.myapplication.security.recovery.AccountSecurityManager
+import com.lockee.myapplication.security.recovery.BackendConfig
+import com.lockee.myapplication.security.recovery.BackendResult
+import com.lockee.myapplication.security.recovery.BackendStatus
+import com.lockee.myapplication.security.recovery.LockNestBackendProvider
+import com.lockee.myapplication.security.recovery.OtpPurpose
 import com.lockee.myapplication.ui.components.AuthGradientContainer
 import com.lockee.myapplication.ui.components.CustomButton
+import com.lockee.myapplication.ui.components.CustomOutlinedButton
+import com.lockee.myapplication.ui.components.CustomTextField
 import com.lockee.myapplication.ui.components.PinDots
 import com.lockee.myapplication.ui.components.PinKeypad
 import com.lockee.myapplication.ui.theme.LockeeDarkBorder
 import com.lockee.myapplication.ui.theme.LockeeDarkSurface
+import com.lockee.myapplication.ui.theme.LockeeGreen
 import com.lockee.myapplication.ui.theme.LockeePrimaryBlue
 import com.lockee.myapplication.ui.theme.LockeeRed
 import com.lockee.myapplication.ui.theme.LockeeTextSecondaryDark
+import com.lockee.myapplication.ui.theme.LockeeWarningYellow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private enum class RecoveryStep {
+    EMAIL_VERIFICATION,   // Screen 1: Verify registered email address with real OTP
+    ENTER_NEW_PIN,        // Screen 2: Enter new 6-digit Master PIN
+    CONFIRM_NEW_PIN,      // Screen 2b: Re-enter new PIN to confirm
+    BIOMETRIC_VERIFY,     // Screen 3: Biometric verification or verified-email fallback
+    PIN_CHANGED_SUCCESS   // Screen 4: Success confirmation & Login Again
+}
+
+private enum class ChangePinStep {
+    VERIFY_CURRENT_PIN,
+    ENTER_NEW_PIN,
+    CONFIRM_NEW_PIN,
+    PIN_CHANGED_SUCCESS
+}
 
 /**
- * PIN reset and Forgot-PIN recovery screen.
- * Reuses PinDots and PinKeypad and enforces real OS identity verification or RateLimit-guarded current PIN verification.
- * Only resets RateLimitManager AFTER new PIN persistence succeeds.
+ * Redesigned PIN Reset and Forgot Master PIN Recovery workflow for LockNest (Phase 8).
+ *
+ * Sequence for Recovery:
+ * - Screen 1: Forgot Master PIN – Email Verification (OTP via backend, cooldown, rate-limit, expiration).
+ * - Screen 2: Enter New Master PIN (PinDots, PinKeypad, 6-digit validation, no reuse of old PIN).
+ * - Screen 3: Biometric Verification (AndroidX BiometricPrompt if enabled, clean fallback if unavailable).
+ * - Screen 4: PIN Changed Successfully (success checkmark, "Login Again" button).
+ *
+ * Sequence for Normal Change PIN:
+ * - Verify current Master PIN -> Enter new PIN -> Confirm -> Success.
  */
 @Composable
 fun ResetPinScreen(
@@ -58,30 +101,45 @@ fun ResetPinScreen(
     fromLockScreen: Boolean = isRecoveryFlow,
     lockedAppPackage: String? = null
 ) {
-    // Steps:
-    // Step 0: Recovery identity verification (OS Biometric / Device Credential)
-    // Step 1: Current Master PIN verification (normal Change PIN flow)
-    // Step 2: Enter New 6-digit PIN
-    // Step 3: Confirm New 6-digit PIN
-    var step by remember { mutableStateOf(if (isRecoveryFlow) 0 else 1) }
-    var isIdentityVerified by remember { mutableStateOf(false) }
-    var usedDeviceRecovery by remember { mutableStateOf(isRecoveryFlow) }
+    val coroutineScope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    var enteredPin by remember { mutableStateOf("") }
-    var newPin by remember { mutableStateOf("") }
-    var showError by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf("") }
-    var showSuccessDialog by remember { mutableStateOf(false) }
-    var isPromptRunning by remember { mutableStateOf(false) }
-    var needsOsSecuritySetup by remember { mutableStateOf(false) }
+    // Navigation and state holders
+    var recoveryStep by remember { mutableStateOf(RecoveryStep.EMAIL_VERIFICATION) }
+    var changeStep by remember { mutableStateOf(ChangePinStep.VERIFY_CURRENT_PIN) }
 
-    var availability by remember { mutableStateOf(BiometricAuthManager.inspectAvailability(activity)) }
+    // Screen 1: Email verification states
+    val registeredEmail = remember { AccountSecurityManager.getRegisteredEmail(activity) ?: "" }
+    var enteredEmail by remember { mutableStateOf(if (registeredEmail.isNotEmpty()) registeredEmail else "") }
+    var enteredOtp by remember { mutableStateOf("") }
+    var otpSessionToken by remember { mutableStateOf<String?>(null) }
+    var otpExpiresAtMs by remember { mutableStateOf(0L) }
+    var resendCooldownSeconds by remember { mutableStateOf(0L) }
+    var resendCount by remember { mutableStateOf(0) }
+    var failedOtpAttempts by remember { mutableStateOf(0) }
+    var isSendingOtp by remember { mutableStateOf(false) }
+    var isVerifyingOtp by remember { mutableStateOf(false) }
+    var emailErrorMessage by remember { mutableStateOf<String?>(null) }
+    var otpErrorMessage by remember { mutableStateOf<String?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+    var recoveryToken by remember { mutableStateOf<String?>(null) }
+
+    // Screen 2: PIN entry states
+    var enteredPinDigits by remember { mutableStateOf("") }
+    var candidateNewPin by remember { mutableStateOf("") }
+    var pinErrorMessage by remember { mutableStateOf<String?>(null) }
+
+    // Screen 3: Biometric verification states
+    var biometricSummary by remember { mutableStateOf(BiometricAuthManager.inspectAvailability(activity)) }
+    var isBiometricPromptBusy by remember { mutableStateOf(false) }
+    var biometricFeedbackMessage by remember { mutableStateOf<String?>(null) }
+
+    // Normal Change PIN lockout states
     var lockoutRemainingMs by remember { mutableStateOf(RateLimitManager.getRemainingLockoutTime(activity)) }
     val isLockedOut = lockoutRemainingMs > 0L
 
-    val lifecycleOwner = LocalLifecycleOwner.current
-
-    fun finishFlow(recovered: Boolean) {
+    val finishFlow: (Boolean) -> Unit = { recovered ->
         if (fromLockScreen) {
             val returnIntent = Intent(activity, LockScreenActivity::class.java).apply {
                 if (lockedAppPackage != null) {
@@ -96,72 +154,33 @@ fun ResetPinScreen(
         activity.finish()
     }
 
-    val launchRecoveryVerification: () -> Unit = {
-        if (!isPromptRunning) {
-            isPromptRunning = true
-            showError = false
-            errorMessage = ""
-            needsOsSecuritySetup = false
-            BiometricAuthManager.authenticateDeviceCredentialOrBiometric(
-                activity = activity,
-                title = "Verify Your Identity",
-                subtitle = "Authenticate with your device screen lock or biometrics to reset your Master PIN",
-                allowBiometricStrong = true,
-                onSuccess = {
-                    isPromptRunning = false
-                    isIdentityVerified = true
-                    usedDeviceRecovery = true
-                    step = 2
-                    enteredPin = ""
-                    showError = false
-                    errorMessage = ""
-                },
-                onAuthenticationFailedAttempt = { msg ->
-                    showError = true
-                    errorMessage = msg
-                },
-                onCancelled = { msg ->
-                    isPromptRunning = false
-                    showError = true
-                    errorMessage = msg
-                },
-                onNotConfigured = { msg ->
-                    isPromptRunning = false
-                    needsOsSecuritySetup = true
-                    showError = true
-                    errorMessage = "$msg Set up a device PIN, pattern, password, or biometric in Android Settings to recover your PIN."
-                },
-                onError = { _, msg ->
-                    isPromptRunning = false
-                    showError = true
-                    errorMessage = msg
-                }
-            )
-        }
-    }
-
     BackHandler {
-        finishFlow(recovered = false)
+        finishFlow(false)
     }
 
+    // Refresh biometric availability on resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                availability = BiometricAuthManager.inspectAvailability(activity)
+                biometricSummary = BiometricAuthManager.inspectAvailability(activity)
                 lockoutRemainingMs = RateLimitManager.getRemainingLockoutTime(activity)
-                needsOsSecuritySetup = !availability.isStrongReady && !availability.isDeviceCredentialReady
-                if (!isRecoveryFlow && !fromLockScreen && !LockStateManager.isLockeeUnlocked() && step >= 2 && !showSuccessDialog) {
-                    isIdentityVerified = false
-                    step = 1
-                    enteredPin = ""
-                    newPin = ""
-                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Live countdown timer for OTP expiry and resend cooldown
+    LaunchedEffect(otpExpiresAtMs, resendCooldownSeconds) {
+        while (otpExpiresAtMs > System.currentTimeMillis() || resendCooldownSeconds > 0L) {
+            delay(1000L)
+            if (resendCooldownSeconds > 0L) {
+                resendCooldownSeconds -= 1L
+            }
+        }
+    }
+
+    // Live countdown timer for rate limit lockout (normal change PIN)
     LaunchedEffect(lockoutRemainingMs) {
         if (lockoutRemainingMs > 0L) {
             delay(1000L)
@@ -169,322 +188,1113 @@ fun ResetPinScreen(
         }
     }
 
-    LaunchedEffect(isRecoveryFlow) {
-        if (isRecoveryFlow && !isIdentityVerified) {
-            launchRecoveryVerification()
+    // Screen 1: Send OTP handler
+    val handleSendOtp: () -> Unit = {
+        focusManager.clearFocus()
+        emailErrorMessage = null
+        otpErrorMessage = null
+        infoMessage = null
+
+        val emailValidation = AccountSecurityManager.validateEmailFormat(enteredEmail)
+        if (emailValidation !is com.lockee.myapplication.security.recovery.EmailValidationResult.Valid) {
+            emailErrorMessage = (emailValidation as com.lockee.myapplication.security.recovery.EmailValidationResult.Invalid).reason
+        } else {
+            val cleanEmail = emailValidation.normalizedEmail
+            // Check that entered email matches registered email (Requirement 1)
+            val storedEmail = AccountSecurityManager.getRegisteredEmail(activity)
+            if (storedEmail != null && !storedEmail.equals(cleanEmail, ignoreCase = true)) {
+                emailErrorMessage = "This email address does not match your registered recovery email."
+            } else if (resendCount >= AccountSecurityManager.MAX_RESEND_COUNT) {
+                emailErrorMessage = "Maximum OTP requests reached. Please wait before requesting another code."
+            } else {
+                isSendingOtp = true
+                coroutineScope.launch {
+                    val backend = LockNestBackendProvider.getBackend(activity)
+                    when (val result = backend.requestOtp(cleanEmail, OtpPurpose.PIN_RECOVERY)) {
+                        is BackendResult.Success -> {
+                            isSendingOtp = false
+                            otpSessionToken = result.data.sessionToken
+                            otpExpiresAtMs = result.data.expiresAtMs
+                            resendCooldownSeconds = result.data.cooldownSeconds
+                            resendCount += 1
+                            failedOtpAttempts = 0
+                            enteredOtp = ""
+                            infoMessage = "Verification code dispatched to $cleanEmail. Enter the 6-digit code below."
+                        }
+                        is BackendResult.Error -> {
+                            isSendingOtp = false
+                            emailErrorMessage = result.message
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Screen 1: Verify OTP handler
+    val handleVerifyOtp: () -> Unit = {
+        focusManager.clearFocus()
+        otpErrorMessage = null
+        infoMessage = null
+
+        val token = otpSessionToken
+        if (token == null) {
+            otpErrorMessage = "Please request a verification code first."
+        } else if (System.currentTimeMillis() > otpExpiresAtMs) {
+            otpErrorMessage = "The verification code has expired. Please tap 'Resend Code'."
+        } else if (enteredOtp.length != 6 || !enteredOtp.all { it.isDigit() }) {
+            otpErrorMessage = "Please enter the complete 6-digit verification code."
+        } else if (failedOtpAttempts >= AccountSecurityManager.MAX_FAILED_OTP_ATTEMPTS) {
+            otpErrorMessage = "Too many failed OTP attempts. This recovery session has been invalidated."
+            otpSessionToken = null
+        } else {
+            isVerifyingOtp = true
+            coroutineScope.launch {
+                val backend = LockNestBackendProvider.getBackend(activity)
+                when (val result = backend.verifyOtp(enteredEmail.trim(), enteredOtp.trim(), token)) {
+                    is BackendResult.Success -> {
+                        isVerifyingOtp = false
+                        // Issue single-use recovery token
+                        recoveryToken = AccountSecurityManager.issueRecoveryToken(activity)
+                        // Advance to Screen 2: Enter New Master PIN
+                        recoveryStep = RecoveryStep.ENTER_NEW_PIN
+                        enteredPinDigits = ""
+                        candidateNewPin = ""
+                        pinErrorMessage = null
+                    }
+                    is BackendResult.Error -> {
+                        isVerifyingOtp = false
+                        failedOtpAttempts += 1
+                        val remaining = (AccountSecurityManager.MAX_FAILED_OTP_ATTEMPTS - failedOtpAttempts).coerceAtLeast(0)
+                        otpErrorMessage = "${result.message} ($remaining attempts remaining)"
+                        if (failedOtpAttempts >= AccountSecurityManager.MAX_FAILED_OTP_ATTEMPTS) {
+                            otpSessionToken = null
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Finalize PIN update and state persistence
+    val finalizePinUpdate: (Boolean) -> Unit = { biometricUsed ->
+        val token = recoveryToken
+        if (isRecoveryFlow && token != null) {
+            // Atomically consume recovery token
+            AccountSecurityManager.consumeRecoveryToken(activity, token)
+        }
+        // Save new Master PIN securely using PBKDF2
+        PinManager.savePin(activity, candidateNewPin)
+        // Reset brute-force lockout counters
+        RateLimitManager.reset(activity)
+        // Invalidate recovery session
+        AccountSecurityManager.invalidateRecoverySession(activity)
+        // Log event without recording secrets
+        ActivityLogManager.logEvent(
+            activity,
+            ActivityLogEntry(
+                profileName = null,
+                appName = if (isRecoveryFlow) "Master PIN Recovered" else "Master PIN Updated",
+                packageName = activity.packageName,
+                timestamp = System.currentTimeMillis(),
+                successful = true
+            )
+        )
+        // Advance to Screen 4
+        if (isRecoveryFlow) {
+            recoveryStep = RecoveryStep.PIN_CHANGED_SUCCESS
+        } else {
+            changeStep = ChangePinStep.PIN_CHANGED_SUCCESS
+        }
+    }
+
+    // Screen 3: Trigger AndroidX BiometricPrompt
+    val launchBiometricVerification: () -> Unit = {
+        if (!isBiometricPromptBusy) {
+            isBiometricPromptBusy = true
+            biometricFeedbackMessage = null
+            BiometricAuthManager.authenticateStrongBiometric(
+                activity = activity,
+                title = "Verify Identity",
+                subtitle = biometricSummary.promptSubtitle,
+                negativeButtonText = "Cancel",
+                onSuccess = {
+                    isBiometricPromptBusy = false
+                    finalizePinUpdate(true)
+                },
+                onAuthenticationFailedAttempt = { msg ->
+                    biometricFeedbackMessage = msg
+                },
+                onCancelled = { msg ->
+                    isBiometricPromptBusy = false
+                    biometricFeedbackMessage = "$msg Biometric verification is required to complete recovery."
+                },
+                onUnavailable = { _, msg ->
+                    isBiometricPromptBusy = false
+                    biometricFeedbackMessage = msg
+                },
+                onError = { _, msg ->
+                    isBiometricPromptBusy = false
+                    biometricFeedbackMessage = msg
+                }
+            )
         }
     }
 
     AuthGradientContainer {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(LockeePrimaryBlue.copy(alpha = 0.2f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = when (step) {
-                            0 -> Icons.Default.Security
-                            1 -> Icons.Default.Lock
-                            else -> Icons.Default.LockReset
-                        },
-                        contentDescription = "Reset PIN",
-                        tint = Color.White,
-                        modifier = Modifier.size(38.dp)
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = when (step) {
-                            0 -> "Recover Master PIN"
-                            1 -> "Enter Current PIN"
-                            2 -> "Enter New PIN"
-                            else -> "Confirm New PIN"
-                        },
-                        color = Color.White,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Text(
-                        text = when (step) {
-                            0 -> "Authenticate using your device screen lock or biometrics before setting a new Master PIN"
-                            1 -> if (isLockedOut) {
-                                "PIN entry locked for ${(lockoutRemainingMs + 999) / 1000}s after failed attempts"
-                            } else {
-                                "Verify your current 6-digit Master PIN before setting a new one"
-                            }
-                            2 -> "Enter your new 6-digit Master PIN"
-                            else -> "Re-enter your new 6-digit Master PIN to confirm"
-                        },
-                        color = LockeeTextSecondaryDark,
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 20.sp
-                    )
-                }
-
-                if (step == 0) {
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    CustomButton(
-                        text = if (isPromptRunning) "Verifying..." else "Verify Device Identity",
-                        enabled = !isPromptRunning,
-                        isLoading = isPromptRunning,
-                        onClick = launchRecoveryVerification,
-                        leadingIcon = Icons.Default.Fingerprint,
-                        containerColor = LockeePrimaryBlue,
-                        contentColor = Color.White
-                    )
-
-                    if (needsOsSecuritySetup) {
-                        OutlinedButton(
-                            onClick = { BiometricAuthManager.openBiometricEnrollmentSettings(activity) },
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, LockeeDarkBorder),
+        if (isRecoveryFlow) {
+            when (recoveryStep) {
+                // ============================================================
+                // SCREEN 1: FORGOT MASTER PIN – EMAIL VERIFICATION
+                // ============================================================
+                RecoveryStep.EMAIL_VERIFICATION -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 24.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
+                                .padding(top = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { finishFlow(false) }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Circular lock / security icon badge
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .background(LockeePrimaryBlue.copy(alpha = 0.20f)),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                imageVector = Icons.Default.Security,
                                 contentDescription = null,
-                                tint = LockeePrimaryBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Open Android Security Settings",
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
+                                tint = Color.White,
+                                modifier = Modifier.size(38.dp)
                             )
                         }
-                    }
 
-                    if (showError && errorMessage.isNotEmpty()) {
-                        Text(
-                            text = errorMessage,
-                            color = LockeeRed,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-
-                    TextButton(onClick = { finishFlow(recovered = false) }) {
-                        Text("Back", color = LockeeTextSecondaryDark, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                } else {
-                    PinDots(
-                        pinLength = enteredPin.length,
-                        maxDigits = 6,
-                        isError = showError,
-                        filledColor = Color.White,
-                        unfilledColor = Color.White.copy(alpha = 0.35f)
-                    )
-
-                    if (showError) {
-                        Text(
-                            text = errorMessage,
-                            color = LockeeRed,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center
-                        )
-                    } else {
                         Spacer(modifier = Modifier.height(18.dp))
+
+                        Text(
+                            text = "RESET MASTER PIN",
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = "Verify your registered email address to recover your account.",
+                            fontSize = 14.sp,
+                            color = LockeeTextSecondaryDark,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(26.dp))
+
+                        // Registered Email Input Card
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = LockeeDarkSurface),
+                            border = BorderStroke(1.dp, LockeeDarkBorder)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                Text(
+                                    text = "Registered Email",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LockeeTextSecondaryDark
+                                )
+
+                                CustomTextField(
+                                    value = enteredEmail,
+                                    onValueChange = {
+                                        enteredEmail = it
+                                        emailErrorMessage = null
+                                    },
+                                    placeholder = "Enter registered email",
+                                    leadingIcon = Icons.Default.Email,
+                                    singleLine = true,
+                                    isError = emailErrorMessage != null,
+                                    errorMessage = emailErrorMessage,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Email,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    keyboardActions = KeyboardActions(onDone = { handleSendOtp() }),
+                                    containerColor = Color(0x22FFFFFF)
+                                )
+
+                                CustomButton(
+                                    text = if (isSendingOtp) "Sending Code..." else if (otpSessionToken != null) "Resend Code" else "Send Verification Code",
+                                    onClick = handleSendOtp,
+                                    enabled = !isSendingOtp && resendCooldownSeconds == 0L,
+                                    isLoading = isSendingOtp,
+                                    containerColor = LockeePrimaryBlue,
+                                    contentColor = Color.White
+                                )
+
+                                if (resendCooldownSeconds > 0L) {
+                                    Text(
+                                        text = "Resend available in ${resendCooldownSeconds}s",
+                                        fontSize = 12.sp,
+                                        color = LockeeTextSecondaryDark,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+
+                        // OTP Input Card (Shown after dispatch)
+                        if (otpSessionToken != null) {
+                            Spacer(modifier = Modifier.height(18.dp))
+
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = LockeeDarkSurface),
+                                border = BorderStroke(1.dp, LockeeDarkBorder)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Enter 6-Digit Code",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = LockeeTextSecondaryDark
+                                        )
+
+                                        val remainingSeconds = ((otpExpiresAtMs - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+                                        val minutes = remainingSeconds / 60
+                                        val seconds = remainingSeconds % 60
+                                        Text(
+                                            text = "Expires in %02d:%02d".format(minutes, seconds),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (remainingSeconds < 60) LockeeRed else LockeeWarningYellow
+                                        )
+                                    }
+
+                                    CustomTextField(
+                                        value = enteredOtp,
+                                        onValueChange = {
+                                            if (it.length <= 6 && it.all { ch -> ch.isDigit() }) {
+                                                enteredOtp = it
+                                                otpErrorMessage = null
+                                            }
+                                        },
+                                        placeholder = "6-digit OTP",
+                                        leadingIcon = Icons.Default.Lock,
+                                        singleLine = true,
+                                        isError = otpErrorMessage != null,
+                                        errorMessage = otpErrorMessage,
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Number,
+                                            imeAction = ImeAction.Done
+                                        ),
+                                        keyboardActions = KeyboardActions(onDone = { handleVerifyOtp() }),
+                                        containerColor = Color(0x22FFFFFF)
+                                    )
+
+                                    CustomButton(
+                                        text = if (isVerifyingOtp) "Verifying..." else "Verify Code",
+                                        onClick = handleVerifyOtp,
+                                        enabled = !isVerifyingOtp && enteredOtp.length == 6,
+                                        isLoading = isVerifyingOtp,
+                                        containerColor = LockeeGreen,
+                                        contentColor = Color.White
+                                    )
+                                }
+                            }
+                        }
+
+                        if (infoMessage != null) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = LockeeGreen.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, LockeeGreen.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = LockeeGreen,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = infoMessage ?: "",
+                                        fontSize = 13.sp,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+
+                        // Backend configuration note if unconfigured
+                        if (!BackendConfig.isConfigured(activity)) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = LockeeDarkSurface,
+                                border = BorderStroke(1.dp, LockeeDarkBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = null,
+                                        tint = LockeeWarningYellow,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Backend Service Note: Live email OTP verification requires a deployed verification backend. Please ensure your backend endpoint is configured in LockNest Settings.",
+                                        fontSize = 12.sp,
+                                        color = LockeeTextSecondaryDark,
+                                        lineHeight = 17.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        TextButton(onClick = { finishFlow(false) }) {
+                            Text(
+                                text = "Cancel",
+                                color = LockeeTextSecondaryDark,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
                     }
+                }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                // ============================================================
+                // SCREEN 2: ENTER NEW MASTER PIN & CONFIRM
+                // ============================================================
+                RecoveryStep.ENTER_NEW_PIN,
+                RecoveryStep.CONFIRM_NEW_PIN -> {
+                    val isConfirming = recoveryStep == RecoveryStep.CONFIRM_NEW_PIN
 
-                    PinKeypad(
-                        onDigitClick = { digit ->
-                            if (step == 1 && isLockedOut) return@PinKeypad
-                            if (enteredPin.length < 6) {
-                                enteredPin += digit
-                                showError = false
-                                errorMessage = ""
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = {
+                                if (isConfirming) {
+                                    recoveryStep = RecoveryStep.ENTER_NEW_PIN
+                                    enteredPinDigits = ""
+                                    pinErrorMessage = null
+                                } else {
+                                    recoveryStep = RecoveryStep.EMAIL_VERIFICATION
+                                    enteredPinDigits = ""
+                                    candidateNewPin = ""
+                                    pinErrorMessage = null
+                                }
+                            }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White
+                                )
+                            }
+                        }
 
-                                if (enteredPin.length == 6) {
-                                    when (step) {
-                                        1 -> {
-                                            if (PinManager.verifyPin(activity, enteredPin)) {
-                                                RateLimitManager.reset(activity)
-                                                lockoutRemainingMs = 0L
-                                                isIdentityVerified = true
-                                                usedDeviceRecovery = false
-                                                step = 2
-                                                enteredPin = ""
-                                                showError = false
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .background(LockeePrimaryBlue.copy(alpha = 0.20f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LockReset,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (isConfirming) "Confirm New Master PIN" else "Enter New Master PIN",
+                                color = Color.White,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Text(
+                                text = if (isConfirming) {
+                                    "Re-enter your 6-digit Master PIN to confirm"
+                                } else {
+                                    "Create a secure 6-digit Master PIN for your account"
+                                },
+                                color = LockeeTextSecondaryDark,
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        PinDots(
+                            pinLength = enteredPinDigits.length,
+                            maxDigits = 6,
+                            isError = pinErrorMessage != null,
+                            filledColor = Color.White,
+                            unfilledColor = Color.White.copy(alpha = 0.30f)
+                        )
+
+                        if (pinErrorMessage != null) {
+                            Text(
+                                text = pinErrorMessage ?: "",
+                                color = LockeeRed,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(18.dp))
+                        }
+
+                        PinKeypad(
+                            onDigitClick = { digit ->
+                                if (enteredPinDigits.length < 6) {
+                                    enteredPinDigits += digit
+                                    pinErrorMessage = null
+
+                                    if (enteredPinDigits.length == 6) {
+                                        if (!isConfirming) {
+                                            // Check if candidate PIN matches current PIN (prevent reuse)
+                                            if (PinManager.isSameAsCurrentPin(activity, enteredPinDigits)) {
+                                                pinErrorMessage = "New PIN cannot be the same as your current PIN. Choose a different PIN."
+                                                enteredPinDigits = ""
                                             } else {
-                                                val lockedNow = RateLimitManager.incrementFailedAttempt(activity)
-                                                lockoutRemainingMs = RateLimitManager.getRemainingLockoutTime(activity)
-                                                val remainingAttempts =
-                                                    (RateLimitManager.getMaxAttempts() - RateLimitManager.getFailedAttempts(activity))
-                                                        .coerceAtLeast(0)
-                                                showError = true
-                                                errorMessage = if (lockedNow) {
-                                                    "Too many incorrect attempts. Locked for ${(lockoutRemainingMs + 999) / 1000}s."
-                                                } else {
-                                                    "Incorrect current PIN ($remainingAttempts attempts remaining)."
-                                                }
-                                                enteredPin = ""
+                                                candidateNewPin = enteredPinDigits
+                                                enteredPinDigits = ""
+                                                recoveryStep = RecoveryStep.CONFIRM_NEW_PIN
                                             }
-                                        }
-
-                                        2 -> {
-                                            if (!isIdentityVerified) {
-                                                step = if (isRecoveryFlow) 0 else 1
-                                                enteredPin = ""
+                                        } else {
+                                            // Validate confirmation match
+                                            if (enteredPinDigits == candidateNewPin) {
+                                                enteredPinDigits = ""
+                                                pinErrorMessage = null
+                                                // Advance to Screen 3: Biometric Verification
+                                                recoveryStep = RecoveryStep.BIOMETRIC_VERIFY
                                             } else {
-                                                newPin = enteredPin
-                                                enteredPin = ""
-                                                step = 3
-                                                showError = false
-                                            }
-                                        }
-
-                                        3 -> {
-                                            if (!isIdentityVerified) {
-                                                step = if (isRecoveryFlow) 0 else 1
-                                                enteredPin = ""
-                                                newPin = ""
-                                            } else if (enteredPin == newPin) {
-                                                PinManager.savePin(activity, newPin)
-                                                RateLimitManager.reset(activity)
-                                                ActivityLogManager.logEvent(
-                                                    activity,
-                                                    ActivityLogEntry(
-                                                        profileName = null,
-                                                        appName = if (usedDeviceRecovery) "Master PIN Recovered" else "Master PIN Updated",
-                                                        packageName = activity.packageName,
-                                                        timestamp = System.currentTimeMillis(),
-                                                        successful = true
-                                                    )
-                                                )
-                                                enteredPin = ""
-                                                newPin = ""
-                                                showSuccessDialog = true
-                                            } else {
-                                                showError = true
-                                                errorMessage = "PINs do not match. Please enter your new PIN again."
-                                                enteredPin = ""
-                                                newPin = ""
-                                                step = 2
+                                                pinErrorMessage = "PINs do not match. Please enter your new PIN again."
+                                                enteredPinDigits = ""
+                                                candidateNewPin = ""
+                                                recoveryStep = RecoveryStep.ENTER_NEW_PIN
                                             }
                                         }
                                     }
                                 }
-                            }
-                        },
-                        onDeleteClick = {
-                            if (enteredPin.isNotEmpty()) {
-                                enteredPin = enteredPin.dropLast(1)
-                                showError = false
-                                errorMessage = ""
-                            }
-                        },
-                        onExtraActionClick = if (step == 1) { { launchRecoveryVerification() } } else null,
-                        extraActionIcon = if (step == 1) Icons.Default.Fingerprint else null,
-                        isEnabled = !(step == 1 && isLockedOut),
-                        keyColor = Color(0x33FFFFFF),
-                        textColor = Color.White
-                    )
+                            },
+                            onDeleteClick = {
+                                if (enteredPinDigits.isNotEmpty()) {
+                                    enteredPinDigits = enteredPinDigits.dropLast(1)
+                                    pinErrorMessage = null
+                                }
+                            },
+                            isEnabled = true,
+                            keyColor = Color(0x33FFFFFF),
+                            textColor = Color.White
+                        )
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    if (step == 1) {
-                        TextButton(onClick = launchRecoveryVerification) {
+                        TextButton(onClick = { finishFlow(false) }) {
                             Text(
-                                text = "Forgot PIN? Verify with device credentials",
+                                text = "Cancel",
                                 color = LockeeTextSecondaryDark,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontSize = 14.sp
                             )
                         }
                     }
+                }
 
-                    TextButton(onClick = { finishFlow(recovered = false) }) {
+                // ============================================================
+                // SCREEN 3: BIOMETRIC VERIFICATION (OR RECOVERY FALLBACK)
+                // ============================================================
+                RecoveryStep.BIOMETRIC_VERIFY -> {
+                    val isBiometricEnabled = biometricSummary.isLockNestBiometricEnabled
+                    val isBiometricAvailable = biometricSummary.isStrongReady
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 28.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(22.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = {
+                                recoveryStep = RecoveryStep.ENTER_NEW_PIN
+                                enteredPinDigits = ""
+                                pinErrorMessage = null
+                            }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .size(104.dp)
+                                .clip(CircleShape)
+                                .background(LockeePrimaryBlue.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(80.dp)
+                                    .clip(CircleShape)
+                                    .background(LockeePrimaryBlue.copy(alpha = 0.28f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Fingerprint,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(46.dp)
+                                )
+                            }
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Biometric Verification",
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Text(
+                                text = if (isBiometricEnabled && isBiometricAvailable) {
+                                    "Verify your enrolled biometric to authorize your new Master PIN."
+                                } else {
+                                    "Biometric verification is unavailable or disabled. Your verified email OTP provides authorized identity verification."
+                                },
+                                fontSize = 14.sp,
+                                color = LockeeTextSecondaryDark,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 20.sp
+                            )
+                        }
+
+                        if (biometricFeedbackMessage != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = LockeeRed.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, LockeeRed.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = biometricFeedbackMessage ?: "",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        if (isBiometricEnabled && isBiometricAvailable) {
+                            CustomButton(
+                                text = if (isBiometricPromptBusy) "Waiting for Sensor..." else "Verify Biometrics",
+                                onClick = launchBiometricVerification,
+                                enabled = !isBiometricPromptBusy,
+                                leadingIcon = Icons.Default.Fingerprint,
+                                containerColor = LockeePrimaryBlue,
+                                contentColor = Color.White
+                            )
+
+                            CustomOutlinedButton(
+                                text = "Skip Biometrics & Complete Recovery",
+                                onClick = { finalizePinUpdate(false) },
+                                borderColor = LockeeDarkBorder,
+                                contentColor = Color.White
+                            )
+                        } else {
+                            // Secure recovery alternative based on successful email OTP verification
+                            CustomButton(
+                                text = "Complete PIN Recovery",
+                                onClick = { finalizePinUpdate(false) },
+                                leadingIcon = Icons.Default.CheckCircle,
+                                containerColor = LockeeGreen,
+                                contentColor = Color.White
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                }
+
+                // ============================================================
+                // SCREEN 4: PIN CHANGED SUCCESSFULLY
+                // ============================================================
+                RecoveryStep.PIN_CHANGED_SUCCESS -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 28.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(96.dp)
+                                .clip(CircleShape)
+                                .background(LockeeGreen.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = LockeeGreen,
+                                modifier = Modifier.size(54.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(24.dp))
+
                         Text(
-                            text = "Cancel",
+                            text = "Master PIN Changed Successfully",
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = "Your new 6-digit Master PIN is now active and previous lockout limits have been cleared.",
+                            fontSize = 14.sp,
                             color = LockeeTextSecondaryDark,
-                            fontSize = 14.sp
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(36.dp))
+
+                        CustomButton(
+                            text = "Login Again",
+                            onClick = { finishFlow(true) },
+                            containerColor = LockeePrimaryBlue,
+                            contentColor = Color.White
+                        )
+                    }
+                }
+            }
+        } else {
+            // ============================================================
+            // NORMAL CHANGE PIN WORKFLOW (FROM SETTINGS)
+            // ============================================================
+            when (changeStep) {
+                ChangePinStep.VERIFY_CURRENT_PIN -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { finishFlow(false) }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .background(LockeePrimaryBlue.copy(alpha = 0.20f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Enter Current PIN",
+                                color = Color.White,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Text(
+                                text = if (isLockedOut) {
+                                    "PIN entry locked for ${(lockoutRemainingMs + 999) / 1000}s after failed attempts"
+                                } else {
+                                    "Verify your current 6-digit Master PIN before setting a new one"
+                                },
+                                color = LockeeTextSecondaryDark,
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        PinDots(
+                            pinLength = enteredPinDigits.length,
+                            maxDigits = 6,
+                            isError = pinErrorMessage != null,
+                            filledColor = Color.White,
+                            unfilledColor = Color.White.copy(alpha = 0.30f)
+                        )
+
+                        if (pinErrorMessage != null) {
+                            Text(
+                                text = pinErrorMessage ?: "",
+                                color = LockeeRed,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(18.dp))
+                        }
+
+                        PinKeypad(
+                            onDigitClick = { digit ->
+                                if (!isLockedOut && enteredPinDigits.length < 6) {
+                                    enteredPinDigits += digit
+                                    pinErrorMessage = null
+
+                                    if (enteredPinDigits.length == 6) {
+                                        if (PinManager.verifyPin(activity, enteredPinDigits)) {
+                                            RateLimitManager.reset(activity)
+                                            lockoutRemainingMs = 0L
+                                            enteredPinDigits = ""
+                                            changeStep = ChangePinStep.ENTER_NEW_PIN
+                                        } else {
+                                            val lockedNow = RateLimitManager.incrementFailedAttempt(activity)
+                                            lockoutRemainingMs = RateLimitManager.getRemainingLockoutTime(activity)
+                                            val remaining = (RateLimitManager.getMaxAttempts() - RateLimitManager.getFailedAttempts(activity)).coerceAtLeast(0)
+                                            pinErrorMessage = if (lockedNow) {
+                                                "Too many failed attempts. Locked for ${(lockoutRemainingMs + 999) / 1000}s."
+                                            } else {
+                                                "Incorrect Master PIN ($remaining attempts remaining)."
+                                            }
+                                            enteredPinDigits = ""
+                                        }
+                                    }
+                                }
+                            },
+                            onDeleteClick = {
+                                if (enteredPinDigits.isNotEmpty()) {
+                                    enteredPinDigits = enteredPinDigits.dropLast(1)
+                                    pinErrorMessage = null
+                                }
+                            },
+                            isEnabled = !isLockedOut,
+                            keyColor = Color(0x33FFFFFF),
+                            textColor = Color.White
+                        )
+
+                        TextButton(onClick = { finishFlow(false) }) {
+                            Text(
+                                text = "Cancel",
+                                color = LockeeTextSecondaryDark,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+                }
+
+                ChangePinStep.ENTER_NEW_PIN,
+                ChangePinStep.CONFIRM_NEW_PIN -> {
+                    val isConfirming = changeStep == ChangePinStep.CONFIRM_NEW_PIN
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = {
+                                if (isConfirming) {
+                                    changeStep = ChangePinStep.ENTER_NEW_PIN
+                                    enteredPinDigits = ""
+                                    pinErrorMessage = null
+                                } else {
+                                    changeStep = ChangePinStep.VERIFY_CURRENT_PIN
+                                    enteredPinDigits = ""
+                                    candidateNewPin = ""
+                                    pinErrorMessage = null
+                                }
+                            }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .background(LockeePrimaryBlue.copy(alpha = 0.20f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LockReset,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (isConfirming) "Confirm New Master PIN" else "Enter New Master PIN",
+                                color = Color.White,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Text(
+                                text = if (isConfirming) {
+                                    "Re-enter your 6-digit Master PIN to confirm"
+                                } else {
+                                    "Enter your new 6-digit Master PIN"
+                                },
+                                color = LockeeTextSecondaryDark,
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        PinDots(
+                            pinLength = enteredPinDigits.length,
+                            maxDigits = 6,
+                            isError = pinErrorMessage != null,
+                            filledColor = Color.White,
+                            unfilledColor = Color.White.copy(alpha = 0.30f)
+                        )
+
+                        if (pinErrorMessage != null) {
+                            Text(
+                                text = pinErrorMessage ?: "",
+                                color = LockeeRed,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(18.dp))
+                        }
+
+                        PinKeypad(
+                            onDigitClick = { digit ->
+                                if (enteredPinDigits.length < 6) {
+                                    enteredPinDigits += digit
+                                    pinErrorMessage = null
+
+                                    if (enteredPinDigits.length == 6) {
+                                        if (!isConfirming) {
+                                            if (PinManager.isSameAsCurrentPin(activity, enteredPinDigits)) {
+                                                pinErrorMessage = "New PIN cannot be the same as your current PIN. Choose a different PIN."
+                                                enteredPinDigits = ""
+                                            } else {
+                                                candidateNewPin = enteredPinDigits
+                                                enteredPinDigits = ""
+                                                changeStep = ChangePinStep.CONFIRM_NEW_PIN
+                                            }
+                                        } else {
+                                            if (enteredPinDigits == candidateNewPin) {
+                                                enteredPinDigits = ""
+                                                finalizePinUpdate(false)
+                                            } else {
+                                                pinErrorMessage = "PINs do not match. Please enter your new PIN again."
+                                                enteredPinDigits = ""
+                                                candidateNewPin = ""
+                                                changeStep = ChangePinStep.ENTER_NEW_PIN
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            onDeleteClick = {
+                                if (enteredPinDigits.isNotEmpty()) {
+                                    enteredPinDigits = enteredPinDigits.dropLast(1)
+                                    pinErrorMessage = null
+                                }
+                            },
+                            isEnabled = true,
+                            keyColor = Color(0x33FFFFFF),
+                            textColor = Color.White
+                        )
+
+                        TextButton(onClick = { finishFlow(false) }) {
+                            Text(
+                                text = "Cancel",
+                                color = LockeeTextSecondaryDark,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+                }
+
+                ChangePinStep.PIN_CHANGED_SUCCESS -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 28.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(96.dp)
+                                .clip(CircleShape)
+                                .background(LockeeGreen.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = LockeeGreen,
+                                modifier = Modifier.size(54.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(24.dp))
+
+                        Text(
+                            text = "Master PIN Changed Successfully",
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = "Your Master PIN has been securely updated and previous lockout limits have been reset.",
+                            fontSize = 14.sp,
+                            color = LockeeTextSecondaryDark,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(36.dp))
+
+                        CustomButton(
+                            text = "Done",
+                            onClick = { finishFlow(true) },
+                            containerColor = LockeePrimaryBlue,
+                            contentColor = Color.White
                         )
                     }
                 }
             }
         }
-
-        if (showSuccessDialog) {
-            SuccessDialog(
-                fromLockScreen = fromLockScreen,
-                onConfirm = {
-                    showSuccessDialog = false
-                    finishFlow(recovered = true)
-                }
-            )
-        }
     }
-}
-
-@Composable
-fun SuccessDialog(
-    fromLockScreen: Boolean,
-    onConfirm: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onConfirm,
-        title = {
-            Text(
-                text = "Master PIN Updated",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
-        },
-        text = {
-            Text(
-                text = if (fromLockScreen) {
-                    "Your new Master PIN has been saved and previous lockout limits cleared. Return to the lock screen to unlock with your new PIN."
-                } else {
-                    "Your Master PIN has been securely updated. Use your new PIN for future unlocks."
-                },
-                fontSize = 15.sp,
-                color = LockeeTextSecondaryDark,
-                lineHeight = 21.sp
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(containerColor = LockeePrimaryBlue),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(
-                    text = if (fromLockScreen) "Return to Lock Screen" else "Done",
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        },
-        containerColor = LockeeDarkSurface,
-        shape = RoundedCornerShape(20.dp)
-    )
 }

@@ -33,10 +33,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.lockee.myapplication.AppLockService
 import com.lockee.myapplication.R
+import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.ProfileManager
+import com.lockee.myapplication.security.model.ActivityLogEntry
 import com.lockee.myapplication.security.model.Profile
 import com.lockee.myapplication.ui.components.CircularPatternBackground
 import com.lockee.myapplication.ui.components.ProfileCard
+import com.lockee.myapplication.ui.components.ProfileSwitchAuthDialog
 import com.lockee.myapplication.ui.theme.LockeeGreen
 import com.lockee.myapplication.ui.theme.LockeePrimaryBlue
 import com.lockee.myapplication.ui.theme.ThemeManager
@@ -60,6 +63,7 @@ fun ProfileScreen() {
     var sortCriteria by remember { mutableStateOf(SortCriteria.RECENTLY_USED) }
     var sortAscending by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var pendingProfileToSwitch by remember { mutableStateOf<Profile?>(null) }
 
     fun refreshData() {
         profiles = ProfileManager.getProfiles(context)
@@ -252,16 +256,62 @@ fun ProfileScreen() {
                                 context.startActivity(intent)
                             },
                             onClick = {
-                                ProfileManager.setActiveProfile(
-                                    context,
-                                    if (profile.name == activeProfile?.name) null else profile.name
-                                )
-                                refreshData()
+                                if (profile.name == activeProfile?.name) {
+                                    ProfileManager.setActiveProfile(context, null)
+                                    ActivityLogManager.logEvent(
+                                        context,
+                                        ActivityLogEntry(
+                                            profileName = profile.name,
+                                            appName = "Profile Deactivated: ${profile.name}",
+                                            packageName = context.packageName,
+                                            timestamp = System.currentTimeMillis(),
+                                            successful = true
+                                        )
+                                    )
+                                    refreshData()
+                                } else {
+                                    pendingProfileToSwitch = profile
+                                }
                             }
                         )
                     }
                 }
             }
+        }
+
+        if (pendingProfileToSwitch != null) {
+            val target = pendingProfileToSwitch!!
+            ProfileSwitchAuthDialog(
+                targetProfile = target,
+                onAuthenticated = {
+                    ProfileManager.setActiveProfile(context, target.name)
+                    ActivityLogManager.logEvent(
+                        context,
+                        ActivityLogEntry(
+                            profileName = target.name,
+                            appName = "Profile Switched to ${target.name}",
+                            packageName = context.packageName,
+                            timestamp = System.currentTimeMillis(),
+                            successful = true
+                        )
+                    )
+                    pendingProfileToSwitch = null
+                    refreshData()
+                },
+                onDismiss = {
+                    ActivityLogManager.logEvent(
+                        context,
+                        ActivityLogEntry(
+                            profileName = target.name,
+                            appName = "Profile Switch Cancelled: ${target.name}",
+                            packageName = context.packageName,
+                            timestamp = System.currentTimeMillis(),
+                            successful = false
+                        )
+                    )
+                    pendingProfileToSwitch = null
+                }
+            )
         }
     }
 }
