@@ -253,6 +253,7 @@ fun ProfileScreen() {
                             onEdit = {
                                 val intent = Intent(context, ProfileManagerActivity::class.java)
                                 intent.putExtra("profile_name", profile.name)
+                                intent.putExtra("PROFILE_ID", profile.name)
                                 context.startActivity(intent)
                             },
                             onClick = {

@@ -38,12 +38,20 @@ import androidx.core.graphics.drawable.toBitmap
 import com.github.skydoves.colorpicker.compose.BrightnessSlider
 import com.github.skydoves.colorpicker.compose.HsvColorPicker
 import com.github.skydoves.colorpicker.compose.rememberColorPickerController
+import com.lockee.myapplication.AppListActivity
+import com.lockee.myapplication.AppListScreen
+import com.lockee.myapplication.LockStateManager
 import com.lockee.myapplication.R
+import com.lockee.myapplication.security.ActivityLogManager
+import com.lockee.myapplication.security.PinManager
 import com.lockee.myapplication.security.ProfileManager
+import com.lockee.myapplication.security.RateLimitManager
 import com.lockee.myapplication.security.RenameProfileResult
+import com.lockee.myapplication.security.model.ActivityLogEntry
 import com.lockee.myapplication.security.model.LockedApp
 import com.lockee.myapplication.security.model.Profile
 import com.lockee.myapplication.ui.components.CircularPatternBackground
+import com.lockee.myapplication.ui.components.MasterPinVerificationView
 import com.lockee.myapplication.ui.theme.LockeePrimaryBlue
 import com.lockee.myapplication.ui.theme.LockeeRed
 import com.lockee.myapplication.ui.theme.ThemeManager
@@ -64,6 +72,8 @@ fun ProfileManagerScreen(profileName: String) {
     var showColorDialog by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
     var showSecureDeleteFlow by remember { mutableStateOf(false) }
+    var showPinVerificationForEditApps by remember { mutableStateOf(false) }
+    var showAppSelection by remember { mutableStateOf(false) }
 
     var selectedColor by remember {
         mutableStateOf(
@@ -95,8 +105,88 @@ fun ProfileManagerScreen(profileName: String) {
             ProfileManager.saveProfiles(context, updatedProfiles)
             allProfiles = updatedProfiles
             profile = updatedProfiles.find { it.name == name }
-            apps = profile?.lockedApps ?: emptyList()
+            val deselectedPackages = apps.map { it.packageName }.toSet() - selectedPackages.toSet()
+            if (deselectedPackages.isNotEmpty()) {
+                LockStateManager.clearSessions(deselectedPackages)
+            }
+            apps = updatedApps
         }
+    }
+
+    if (showPinVerificationForEditApps) {
+        MasterPinVerificationView(
+            title = "Master PIN Required",
+            subtitle = "Enter your 6-digit Master PIN to edit blocked apps for '$name'",
+            verifyAndAdvance = { candidatePin ->
+                !RateLimitManager.isLockedOut(context) &&
+                    PinManager.verifyPin(context, candidatePin)
+            },
+            onVerified = {
+                showPinVerificationForEditApps = false
+                showAppSelection = true
+            },
+            onCancel = {
+                showPinVerificationForEditApps = false
+            }
+        )
+        return
+    }
+
+    if (showAppSelection) {
+        CircularPatternBackground(isDarkTheme = isDark) {
+            AppListScreen(
+                apps = remember(context, name) {
+                    AppListActivity.getAvailableInstalledApps(
+                        context = context,
+                        masterBlockedApps = LockStateManager.getBlockedApps(context).map { it.packageName }.toSet(),
+                        preselectedPackages = apps.map { it.packageName }.toSet()
+                    )
+                },
+                initialSelection = remember(apps) { apps.map { it.packageName } },
+                onSave = { selectedPackages ->
+                    val updatedApps = selectedPackages.mapNotNull { pkg ->
+                        try {
+                            val appInfo = pm.getApplicationInfo(pkg, 0)
+                            LockedApp(
+                                packageName = pkg,
+                                appName = appInfo.loadLabel(pm).toString()
+                            )
+                        } catch (_: PackageManager.NameNotFoundException) {
+                            null
+                        }
+                    }
+                    val currentProfiles = ProfileManager.getProfiles(context)
+                    val updatedProfiles = currentProfiles.map {
+                        if (it.name == name) it.copy(lockedApps = updatedApps) else it
+                    }
+                    ProfileManager.saveProfiles(context, updatedProfiles)
+                    allProfiles = updatedProfiles
+                    profile = updatedProfiles.find { it.name == name }
+                    val deselectedPackages = apps.map { it.packageName }.toSet() - selectedPackages.toSet()
+                    if (deselectedPackages.isNotEmpty()) {
+                        LockStateManager.clearSessions(deselectedPackages)
+                    }
+                    apps = updatedApps
+
+                    ActivityLogManager.logEvent(
+                        context,
+                        ActivityLogEntry(
+                            profileName = name,
+                            appName = "Updated Protected Apps (${updatedApps.size})",
+                            packageName = context.packageName,
+                            timestamp = System.currentTimeMillis(),
+                            successful = true
+                        )
+                    )
+
+                    showAppSelection = false
+                },
+                onBackPressed = {
+                    showAppSelection = false
+                }
+            )
+        }
+        return
     }
 
     if (showSecureDeleteFlow) {
@@ -273,11 +363,7 @@ fun ProfileManagerScreen(profileName: String) {
                             }
                             item {
                                 EditAppsIcon(onClick = {
-                                    val intent = Intent(context, com.lockee.myapplication.AppListActivity::class.java)
-                                    profile?.let {
-                                        intent.putExtra("extra_selected_apps", it.lockedApps.map { a -> a.packageName }.toTypedArray())
-                                    }
-                                    appSelectionLauncher.launch(intent)
+                                    showPinVerificationForEditApps = true
                                 })
                             }
                         }

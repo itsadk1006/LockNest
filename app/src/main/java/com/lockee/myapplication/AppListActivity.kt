@@ -1,12 +1,13 @@
 package com.lockee.myapplication
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -40,6 +41,22 @@ class AppListActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_SELECTED_APPS = "extra_selected_apps"
+
+        fun getAvailableInstalledApps(
+            context: Context,
+            masterBlockedApps: Set<String> = emptySet(),
+            preselectedPackages: Set<String> = emptySet()
+        ): List<ResolveInfo> {
+            val pm = context.packageManager
+            val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
+            val blockedToExclude = masterBlockedApps - preselectedPackages
+            return pm.queryIntentActivities(mainIntent, 0)
+                .filter {
+                    val packageName = it.activityInfo.packageName
+                    packageName != context.packageName && !blockedToExclude.contains(packageName)
+                }
+                .sortedBy { it.loadLabel(pm).toString() }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,28 +67,9 @@ class AppListActivity : ComponentActivity() {
         setContent {
             val isDark = ThemeManager.isDarkMode(this)
             LockeeTheme(darkTheme = isDark) {
-                var showDiscardDialog by remember { mutableStateOf(false) }
-
-                val onBackPressedCallback = object : OnBackPressedCallback(true) {
-                    override fun handleOnBackPressed() {
-                        showDiscardDialog = true
-                    }
-                }
-                onBackPressedDispatcher.addCallback(this, onBackPressedCallback)
-
-                if (showDiscardDialog) {
-                    DiscardChangesDialog(
-                        onConfirm = {
-                            showDiscardDialog = false
-                            finish()
-                        },
-                        onDismiss = { showDiscardDialog = false }
-                    )
-                }
-
                 CircularPatternBackground(isDarkTheme = isDark) {
                     AppListScreen(
-                        apps = getInstalledApps(masterBlockedApps),
+                        apps = getAvailableInstalledApps(this@AppListActivity, masterBlockedApps, initialSelection.toSet()),
                         initialSelection = initialSelection,
                         onSave = { selectedApps ->
                             ActivityLogManager.logEvent(
@@ -89,21 +87,11 @@ class AppListActivity : ComponentActivity() {
                             setResult(Activity.RESULT_OK, resultIntent)
                             finish()
                         },
-                        onBackPressed = { showDiscardDialog = true }
+                        onBackPressed = { finish() }
                     )
                 }
             }
         }
-    }
-
-    private fun getInstalledApps(masterBlockedApps: Set<String>): List<ResolveInfo> {
-        val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
-        return packageManager.queryIntentActivities(mainIntent, 0)
-            .filter {
-                val packageName = it.activityInfo.packageName
-                packageName != this.packageName && !masterBlockedApps.contains(packageName)
-            }
-            .sortedBy { it.loadLabel(packageManager).toString() }
     }
 }
 
@@ -118,6 +106,21 @@ fun AppListScreen(
     val pm = LocalContext.current.packageManager
     var selectedAppPackages by remember { mutableStateOf(initialSelection.toSet()) }
     var searchQuery by remember { mutableStateOf("") }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+
+    BackHandler {
+        showDiscardDialog = true
+    }
+
+    if (showDiscardDialog) {
+        DiscardChangesDialog(
+            onConfirm = {
+                showDiscardDialog = false
+                onBackPressed()
+            },
+            onDismiss = { showDiscardDialog = false }
+        )
+    }
 
     val backgroundColor = MaterialTheme.colorScheme.background
     val primaryTextColor = MaterialTheme.colorScheme.onBackground
@@ -146,7 +149,7 @@ fun AppListScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBackPressed) {
+                    IconButton(onClick = { showDiscardDialog = true }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = primaryTextColor)
                     }
                 },

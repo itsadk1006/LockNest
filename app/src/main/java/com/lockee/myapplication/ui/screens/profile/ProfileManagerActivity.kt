@@ -18,6 +18,8 @@ class ProfileManagerActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val profileName = intent.getStringExtra("profile_name")
+            ?: intent.getStringExtra("PROFILE_ID")
+            ?: intent.getStringExtra("profileId")
 
         setContent {
             var isDark by remember { mutableStateOf(ThemeManager.isDarkMode(this)) }

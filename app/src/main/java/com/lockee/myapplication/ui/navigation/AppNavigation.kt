@@ -104,6 +104,7 @@ object AppNavigation {
         val intent = Intent(context, ProfileManagerActivity::class.java).apply {
             if (profileId != null) {
                 putExtra("PROFILE_ID", profileId)
+                putExtra("profile_name", profileId)
             }
         }
         context.startActivity(intent)
