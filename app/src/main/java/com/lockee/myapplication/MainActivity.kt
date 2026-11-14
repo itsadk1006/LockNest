@@ -12,6 +12,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.lockee.myapplication.security.admin.AntiTamperMonitor
 import com.lockee.myapplication.security.recovery.AccountSecurityManager
 import com.lockee.myapplication.ui.screens.auth.SecuritySetupScreen
 import com.lockee.myapplication.ui.screens.profile.ProfileScreen
@@ -30,6 +31,7 @@ class MainActivity : FragmentActivity() {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
                         isDark = ThemeManager.isDarkMode(this@MainActivity)
+                        AntiTamperMonitor.checkAndLogStateChanges(this@MainActivity)
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)

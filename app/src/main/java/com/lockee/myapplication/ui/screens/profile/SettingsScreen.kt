@@ -44,12 +44,14 @@ import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.ProfileManager
 import com.lockee.myapplication.security.model.ActivityLogEntry
 import com.lockee.myapplication.security.model.LockedApp
+import com.lockee.myapplication.security.admin.DeviceAdminManager
 import com.lockee.myapplication.security.recovery.AccountSecurityManager
 import com.lockee.myapplication.security.recovery.BackendConfig
 import com.lockee.myapplication.ui.components.CircularPatternBackground
 import com.lockee.myapplication.ui.components.CustomTextField
 import com.lockee.myapplication.ui.screens.about.AboutActivity
 import com.lockee.myapplication.ui.screens.menu.MenuActivity
+import com.lockee.myapplication.ui.screens.profile.SecureRevokePermissionsFlow
 import com.lockee.myapplication.ui.screens.resetpin.ResetPinActivity
 import com.lockee.myapplication.ui.screens.terms.TermsAndConditionsActivity
 import com.lockee.myapplication.ui.theme.ThemeManager
@@ -67,8 +69,7 @@ fun SettingsScreen(
     var blockedApps by remember { mutableStateOf(LockStateManager.getBlockedApps(context)) }
 
     // Dialog control states
-    var showRevokeConfirmDialog by remember { mutableStateOf(false) }
-    var showRevokeSuccessDialog by remember { mutableStateOf(false) }
+    var showRevokePermissionsFlow by remember { mutableStateOf(false) }
     var showClearDataDialog by remember { mutableStateOf(false) }
     var showUpdateBiometricsFlow by remember { mutableStateOf(false) }
     var showBackendConfigDialog by remember { mutableStateOf(false) }
@@ -77,6 +78,17 @@ fun SettingsScreen(
     if (showUpdateBiometricsFlow) {
         UpdateBiometricsFlow(
             onDismiss = { showUpdateBiometricsFlow = false }
+        )
+        return
+    }
+
+    if (showRevokePermissionsFlow) {
+        SecureRevokePermissionsFlow(
+            onCancel = { showRevokePermissionsFlow = false },
+            onRevocationComplete = {
+                blockedApps = LockStateManager.getBlockedApps(context)
+                showRevokePermissionsFlow = false
+            }
         )
         return
     }
@@ -373,11 +385,27 @@ fun SettingsScreen(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
+                        val isDeviceAdminActive = remember { DeviceAdminManager.isDeviceAdminActive(context) }
+                        SettingsRow(
+                            title = "Device Administrator",
+                            icon = Icons.Default.AdminPanelSettings,
+                            subtitle = if (isDeviceAdminActive) "Active • Uninstall Protection Enabled" else "Inactive • Tap to activate protection",
+                            onClick = {
+                                if (!isDeviceAdminActive) {
+                                    context.startActivity(DeviceAdminManager.createEnableAdminIntent(context))
+                                } else {
+                                    Toast.makeText(context, "LockNest Device Administrator is active and protecting against uninstallation.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
                         SettingsRow(
                             title = "Revoke Permissions",
                             icon = Icons.Default.SecurityUpdateWarning,
                             subtitle = "Remove app-lock from all protected applications",
-                            onClick = { showRevokeConfirmDialog = true }
+                            onClick = { showRevokePermissionsFlow = true }
                         )
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
@@ -432,138 +460,7 @@ fun SettingsScreen(
         }
     }
 
-    // --- DIALOG 1: REVOKE PERMISSIONS CONFIRMATION (FIGMA SCREEN 1) ---
-    if (showRevokeConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showRevokeConfirmDialog = false },
-            title = {
-                Text(
-                    text = "Revoke Permissions",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            },
-            text = {
-                Text(
-                    text = "Are you sure you want to revoke permissions from all apps? All currently protected applications will lose LockNest protection.",
-                    fontSize = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                    lineHeight = 22.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        try {
-                            // 1. Clear global blocked apps
-                            LockStateManager.clearAllBlockedApps(context)
-
-                            // 2. Clear profile protected app assignments
-                            ProfileManager.revokeAllProfileAppLocks(context)
-
-                            // 3. Log revoke event
-                            ActivityLogManager.logEvent(
-                                context,
-                                ActivityLogEntry(
-                                    profileName = null,
-                                    appName = "All Protected Apps",
-                                    packageName = context.packageName,
-                                    timestamp = System.currentTimeMillis(),
-                                    successful = true
-                                )
-                            )
-
-                            // 4. Update local state
-                            blockedApps = emptyList()
-
-                            showRevokeConfirmDialog = false
-                            showRevokeSuccessDialog = true
-                        } catch (e: Exception) {
-                            showRevokeConfirmDialog = false
-                            Toast.makeText(context, "Failed to revoke protections: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("YES", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = { showRevokeConfirmDialog = false },
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("GO BACK", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            shape = RoundedCornerShape(24.dp),
-            containerColor = MaterialTheme.colorScheme.surface
-        )
-    }
-
-    // --- DIALOG 2: REVOKE PERMISSIONS SUCCESS (FIGMA SCREEN 2) ---
-    if (showRevokeSuccessDialog) {
-        AlertDialog(
-            onDismissRequest = { showRevokeSuccessDialog = false },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    tint = Color(0xFF10B981),
-                    modifier = Modifier.size(44.dp)
-                )
-            },
-            title = {
-                Text(
-                    text = "Permissions Revoked",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "All app-lock protections have been revoked from your applications.",
-                        fontSize = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                        lineHeight = 22.sp
-                    )
-                    Text(
-                        text = "To disable LockNest's background accessibility service, you can turn it off in Android Accessibility Settings.",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                        lineHeight = 18.sp
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { showRevokeSuccessDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("OK", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showRevokeSuccessDialog = false
-                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    }
-                ) {
-                    Text("Accessibility Settings", fontSize = 13.sp)
-                }
-            },
-            shape = RoundedCornerShape(24.dp),
-            containerColor = MaterialTheme.colorScheme.surface
-        )
-    }
-
-    // --- DIALOG 3: CLEAR ALL DATA CONFIRMATION ---
+    // --- DIALOG: CLEAR ALL DATA CONFIRMATION ---
     if (showClearDataDialog) {
         AlertDialog(
             onDismissRequest = { showClearDataDialog = false },

@@ -212,9 +212,17 @@ object ProfileManager {
     }
 
     fun revokeAllProfileAppLocks(context: Context) {
+        revokeAllProfileAppLocksTransactional(context)
+    }
+
+    /**
+     * Atomically clears lockedApps across all stored profiles.
+     * Returns true if persisted successfully, false otherwise.
+     */
+    fun revokeAllProfileAppLocksTransactional(context: Context): Boolean {
         val currentProfiles = getProfiles(context)
         val updatedProfiles = currentProfiles.map { it.copy(lockedApps = emptyList()) }
-        saveProfiles(context, updatedProfiles)
+        return saveProfiles(context, updatedProfiles)
     }
 
     fun setActiveProfile(context: Context, profileName: String?) {

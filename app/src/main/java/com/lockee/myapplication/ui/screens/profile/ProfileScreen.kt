@@ -35,6 +35,7 @@ import com.lockee.myapplication.AppLockService
 import com.lockee.myapplication.R
 import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.ProfileManager
+import com.lockee.myapplication.security.admin.DeviceAdminManager
 import com.lockee.myapplication.security.model.ActivityLogEntry
 import com.lockee.myapplication.security.model.Profile
 import com.lockee.myapplication.ui.components.CircularPatternBackground
@@ -60,6 +61,9 @@ fun ProfileScreen() {
     var isServiceEnabled by remember {
         mutableStateOf(isAccessibilityServiceEnabled(context, AppLockService::class.java))
     }
+    var isDeviceAdminActive by remember {
+        mutableStateOf(DeviceAdminManager.isDeviceAdminActive(context))
+    }
     var sortCriteria by remember { mutableStateOf(SortCriteria.RECENTLY_USED) }
     var sortAscending by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -69,6 +73,7 @@ fun ProfileScreen() {
         profiles = ProfileManager.getProfiles(context)
         activeProfile = ProfileManager.getActiveProfile(context)
         isServiceEnabled = isAccessibilityServiceEnabled(context, AppLockService::class.java)
+        isDeviceAdminActive = DeviceAdminManager.isDeviceAdminActive(context)
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -189,6 +194,12 @@ fun ProfileScreen() {
                     item {
                         EnableServiceCard {
                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }
+                    }
+                } else if (!isDeviceAdminActive) {
+                    item {
+                        EnableAdminCard {
+                            context.startActivity(DeviceAdminManager.createEnableAdminIntent(context))
                         }
                     }
                 }

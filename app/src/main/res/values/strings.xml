@@ -2,4 +2,8 @@
     <string name="app_name">LockNest</string>
     <string name="accessibility_service_label">LockNest Accessibility Services</string>
     <string name="app_protector_service_label">LockNest Application Protection Services</string>
+    <string name="device_admin_label">LockNest Device Administrator</string>
+    <string name="device_admin_description">Protects LockNest against unauthorized uninstallation and tampering.</string>
+    <string name="device_admin_explanation">Activating Device Administrator enables system-level uninstall protection for LockNest.</string>
+    <string name="device_admin_disable_warning">Warning: Deactivating Device Administrator allows LockNest to be uninstalled without protection.</string>
 </resources>

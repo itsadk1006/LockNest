@@ -4,10 +4,15 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.lockee.myapplication.security.ActivityLogManager
+import com.lockee.myapplication.security.model.ActivityLogEntry
 
+/**
+ * Accessibility service that intercepts attempts to open LockNest's App Info,
+ * trigger Force Stop, clear application data, uninstall LockNest, or deactivate
+ * its Device Administrator.
+ */
 class AppInfoProtectorService : AccessibilityService() {
-
-    private val TAG = "AppInfoProtector"
 
     private val targetAppName: String by lazy {
         try {
@@ -24,18 +29,19 @@ class AppInfoProtectorService : AccessibilityService() {
 
         if (packageName == applicationContext.packageName) return
 
-        if (packageName.contains("settings") || packageName.contains("packageinstaller")) {
+        val isTargetSystemPackage = packageName.contains("settings", ignoreCase = true) ||
+            packageName.contains("packageinstaller", ignoreCase = true) ||
+            packageName.contains("permissioncontroller", ignoreCase = true)
 
+        if (isTargetSystemPackage) {
             val rootNode = rootInActiveWindow ?: return
 
             if (isProtectedPage(rootNode)) {
-
                 if (!ProtectionState.isAppInfoUnlocked) {
                     showLockScreen()
                 }
             }
-        }
-        else {
+        } else {
             if (ProtectionState.isAppInfoUnlocked) {
                 ProtectionState.isAppInfoUnlocked = false
             }
@@ -43,15 +49,21 @@ class AppInfoProtectorService : AccessibilityService() {
     }
 
     private fun isProtectedPage(rootNode: AccessibilityNodeInfo): Boolean {
+        val targets = listOf(targetAppName, applicationContext.packageName)
+        val hasAppReference = targets.any { target ->
+            val byText = rootNode.findAccessibilityNodeInfosByText(target)
+            if (!byText.isNullOrEmpty()) return@any true
+            containsTextOrContentDescription(rootNode, target)
+        }
 
-        val appNameList = rootNode.findAccessibilityNodeInfosByText(targetAppName)
-        if (appNameList.isNullOrEmpty()) return false
-
+        if (!hasAppReference) return false
 
         val triggers = listOf(
-            "Force stop", "Uninstall", "Disable", "Remove", "Delete","Clear storage", "Clear cache", "Clear data",
-            "Manage space", "Manage storage", "Storage", "Storage & cache","Permissions", "App permissions", "Set as default", "Stop", "End", "Close"
-
+            "Force stop", "Uninstall", "Disable", "Remove", "Delete",
+            "Clear storage", "Clear cache", "Clear data",
+            "Manage space", "Manage storage", "Storage", "Storage & cache",
+            "Permissions", "App permissions", "Set as default", "Stop", "End", "Close",
+            "Deactivate", "Device admin", "Deactivate this device admin app"
         )
 
         for (trigger in triggers) {
@@ -59,8 +71,26 @@ class AppInfoProtectorService : AccessibilityService() {
             if (!nodes.isNullOrEmpty()) {
                 return true
             }
+            if (containsTextOrContentDescription(rootNode, trigger)) {
+                return true
+            }
         }
 
+        return false
+    }
+
+    private fun containsTextOrContentDescription(node: AccessibilityNodeInfo, query: String): Boolean {
+        val text = node.text?.toString()
+        if (text != null && text.contains(query, ignoreCase = true)) return true
+
+        val desc = node.contentDescription?.toString()
+        if (desc != null && desc.contains(query, ignoreCase = true)) return true
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val matched = containsTextOrContentDescription(child, query)
+            if (matched) return true
+        }
         return false
     }
 
@@ -68,13 +98,27 @@ class AppInfoProtectorService : AccessibilityService() {
         try {
             if (ProtectionState.isAppInfoUnlocked) return
 
-            val intent = Intent(this, LockScreenActivity::class.java)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            intent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            val intent = Intent(this, LockScreenActivity::class.java).apply {
+                putExtra("LOCKED_APP_PACKAGE", packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+                addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            }
             startActivity(intent)
-        } catch (e: Exception) {
+
+            ActivityLogManager.logEvent(
+                applicationContext,
+                ActivityLogEntry(
+                    profileName = "AntiTamper",
+                    appName = "Tamper Attempt Intercepted",
+                    packageName = applicationContext.packageName,
+                    timestamp = System.currentTimeMillis(),
+                    successful = false
+                )
+            )
+        } catch (_: Exception) {
         }
     }
 
