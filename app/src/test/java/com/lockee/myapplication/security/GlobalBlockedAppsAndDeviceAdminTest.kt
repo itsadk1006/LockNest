@@ -232,4 +232,13 @@ class GlobalBlockedAppsAndDeviceAdminTest {
         }
         assertTrue("PIN prompt should be triggered when Device Administrator is inactive", pinPromptTriggered)
     }
+
+    @Test
+    fun `device administrator request code is strictly 16-bit compliant between 0 and 65535`() {
+        val requestCode = com.lockee.myapplication.security.admin.DeviceAdminManager.REQUEST_CODE_ENABLE_ADMIN
+        assertTrue("Request code must be >= 0", requestCode >= 0)
+        assertTrue("Request code must be <= 65535 for FragmentActivity and Android 16-bit validation", requestCode <= 65535)
+        assertEquals("Request code upper 16 bits must be 0", 0, (requestCode and 0xffff0000.toInt()))
+        assertEquals("Request code shifted by 16 must be 0", 0, (requestCode shr 16))
+    }
 }

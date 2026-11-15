@@ -103,22 +103,6 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val deviceAdminLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        Log.d("LockNestDeviceAdmin", "SettingsScreen: Device Admin result received: resultCode=${result.resultCode}")
-        LockStateManager.isAwaitingExternalAuth = false
-        ProtectionState.isDeviceAdminActivationInProgress = false
-        val isActive = DeviceAdminManager.isDeviceAdminActive(context)
-        Log.d("LockNestDeviceAdmin", "SettingsScreen: isAdminActive check: isActive=$isActive")
-        isDeviceAdminActive = isActive
-        if (isActive) {
-            Toast.makeText(context, "Anti-Tamper Protection Active", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(context, "Device Administrator activation cancelled.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     if (showUpdateBiometricsFlow) {
         UpdateBiometricsFlow(
             onDismiss = { showUpdateBiometricsFlow = false }
@@ -152,12 +136,13 @@ fun SettingsScreen(
                 ok
             },
             onVerified = {
-                Log.d("LockNestDeviceAdmin", "SettingsScreen: Launching Device Administrator activation screen")
+                Log.d("LockNestDeviceAdmin", "SettingsScreen: Launching Device Administrator activation screen with 16-bit requestCode=${DeviceAdminManager.REQUEST_CODE_ENABLE_ADMIN}")
                 showPinVerificationForDeviceAdmin = false
                 LockStateManager.isAwaitingExternalAuth = true
                 ProtectionState.isDeviceAdminActivationInProgress = true
                 try {
-                    deviceAdminLauncher.launch(DeviceAdminManager.createEnableAdminIntent(context))
+                    DeviceAdminManager.launchDeviceAdminActivation(context)
+                    Log.d("LockNestDeviceAdmin", "SettingsScreen: Device Administrator activation Intent launched successfully")
                 } catch (e: Exception) {
                     Log.e("LockNestDeviceAdmin", "SettingsScreen: Failed to launch Device Administrator activation", e)
                     LockStateManager.isAwaitingExternalAuth = false

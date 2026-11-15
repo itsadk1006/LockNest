@@ -15,6 +15,12 @@ import com.lockee.myapplication.R
 object DeviceAdminManager {
 
     /**
+     * Safe 16-bit request code for Device Administrator activation.
+     * Legacy Android and FragmentActivity require request codes to fit strictly within the lower 16 bits (0 <= requestCode <= 65535).
+     */
+    const val REQUEST_CODE_ENABLE_ADMIN: Int = 10001
+
+    /**
      * Returns the ComponentName for LockNest's DeviceAdminReceiver.
      */
     fun getDeviceAdminComponent(context: Context): ComponentName {
@@ -58,7 +64,26 @@ object DeviceAdminManager {
         return intent
     }
 
-    private fun findActivity(context: Context): Activity? {
+    /**
+     * Launches the Device Administrator activation screen safely using a 16-bit compliant request code.
+     * Uses activity.startActivityForResult with REQUEST_CODE_ENABLE_ADMIN when an Activity context is available.
+     */
+    fun launchDeviceAdminActivation(context: Context): Boolean {
+        val activity = findActivity(context)
+        val intent = createEnableAdminIntent(context)
+        return if (activity != null) {
+            Log.d("LockNestDeviceAdmin", "Launching Device Administrator via activity.startActivityForResult with 16-bit requestCode=$REQUEST_CODE_ENABLE_ADMIN")
+            activity.startActivityForResult(intent, REQUEST_CODE_ENABLE_ADMIN)
+            true
+        } else {
+            Log.w("LockNestDeviceAdmin", "Activity context not found; falling back to startActivity with FLAG_ACTIVITY_NEW_TASK")
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        }
+    }
+
+    fun findActivity(context: Context): Activity? {
         var current = context
         while (current is ContextWrapper) {
             if (current is Activity) return current

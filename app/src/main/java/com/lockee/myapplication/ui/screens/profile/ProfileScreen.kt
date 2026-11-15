@@ -79,23 +79,6 @@ fun ProfileScreen() {
     var pendingProfileToSwitch by remember { mutableStateOf<Profile?>(null) }
     var showPinVerificationForDeviceAdmin by remember { mutableStateOf(false) }
 
-    val deviceAdminLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        Log.d("LockNestDeviceAdmin", "Step 9: Activation screen result received: resultCode=${result.resultCode}")
-        LockStateManager.isAwaitingExternalAuth = false
-        ProtectionState.isDeviceAdminActivationInProgress = false
-        val isActive = DeviceAdminManager.isDeviceAdminActive(context)
-        Log.d("LockNestDeviceAdmin", "Step 10: isAdminActive() check: isActive=$isActive")
-        isDeviceAdminActive = isActive
-        Log.d("LockNestDeviceAdmin", "Step 11: Dashboard refreshed with isDeviceAdminActive=$isActive")
-        if (isActive) {
-            Toast.makeText(context, "Anti-Tamper Protection Active", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(context, "Device Administrator activation cancelled.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     fun refreshData() {
         profiles = ProfileManager.getProfiles(context)
         activeProfile = ProfileManager.getActiveProfile(context)
@@ -143,8 +126,9 @@ fun ProfileScreen() {
                     Log.d("LockNestDeviceAdmin", "Step 6: Device Administrator ComponentName: $componentName")
                     val intent = DeviceAdminManager.createEnableAdminIntent(context)
                     Log.d("LockNestDeviceAdmin", "Step 7: Activation Intent created with action=${intent.action}")
-                    Log.d("LockNestDeviceAdmin", "Step 8: Launching Device Administrator activation screen")
-                    deviceAdminLauncher.launch(intent)
+                    Log.d("LockNestDeviceAdmin", "Step 8: Launching Device Administrator activation screen with 16-bit requestCode=${DeviceAdminManager.REQUEST_CODE_ENABLE_ADMIN}")
+                    DeviceAdminManager.launchDeviceAdminActivation(context)
+                    Log.d("LockNestDeviceAdmin", "Step 8b: Device Administrator activation Intent launched successfully")
                 } catch (e: Exception) {
                     Log.e("LockNestDeviceAdmin", "Step 8: Failed to launch Device Administrator activation screen", e)
                     LockStateManager.isAwaitingExternalAuth = false
