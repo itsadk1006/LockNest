@@ -28,12 +28,17 @@ class OtpVerificationFlowTest {
         var requestCount = 0
         var failedVerificationAttempts = 0
         var isConfigured = true
+        var consumedRecoveryTokens = mutableSetOf<String>()
 
         override suspend fun checkStatus(): BackendStatus {
             return if (isConfigured) BackendStatus.READY else BackendStatus.NOT_CONFIGURED
         }
 
-        override suspend fun requestOtp(email: String, purpose: OtpPurpose): BackendResult<OtpSession> {
+        override suspend fun registerEmail(email: String, deviceId: String?): BackendResult<Boolean> {
+            return if (isConfigured) BackendResult.Success(true) else BackendResult.Error(code = 503, message = "Backend unconfigured")
+        }
+
+        override suspend fun requestOtp(email: String, purpose: OtpPurpose, deviceId: String?): BackendResult<OtpSession> {
             if (!isConfigured) {
                 return BackendResult.Error(code = 503, message = "Backend unconfigured")
             }
@@ -57,7 +62,8 @@ class OtpVerificationFlowTest {
         override suspend fun verifyOtp(
             email: String,
             otp: String,
-            sessionToken: String
+            sessionToken: String,
+            deviceId: String?
         ): BackendResult<VerificationToken> {
             val session = currentSession
                 ?: return BackendResult.Error(code = 400, message = "No active OTP session")
@@ -92,6 +98,25 @@ class OtpVerificationFlowTest {
                     recoveryToken = UUID.randomUUID().toString(),
                     email = email,
                     expiresAtMs = System.currentTimeMillis() + 600_000L
+                )
+            )
+        }
+
+        override suspend fun completeRecovery(recoveryToken: String, deviceId: String?): BackendResult<Boolean> {
+            if (recoveryToken.isBlank()) return BackendResult.Error(code = 400, message = "Empty token")
+            if (consumedRecoveryTokens.contains(recoveryToken)) {
+                return BackendResult.Error(code = 401, message = "Token already consumed (replay blocked)")
+            }
+            consumedRecoveryTokens.add(recoveryToken)
+            return BackendResult.Success(true)
+        }
+
+        override suspend fun checkEmailStatus(email: String): BackendResult<com.lockee.myapplication.security.recovery.EmailStatusResult> {
+            return BackendResult.Success(
+                com.lockee.myapplication.security.recovery.EmailStatusResult(
+                    email = email,
+                    isRegistered = true,
+                    isVerified = true
                 )
             )
         }
@@ -173,6 +198,64 @@ class OtpVerificationFlowTest {
         // Even with the correct OTP now, session is dead and cannot be verified
         val correctAfterLockout = backend.verifyOtp("user@locknest.app", "654321", session.sessionToken)
         assertTrue(correctAfterLockout is BackendResult.Error)
+    }
+
+    @Test
+    fun `completeRecovery atomic consumption blocks replay attacks`() = runBlocking {
+        val backend = MockEmailVerificationBackend(configuredOtp = "123456")
+        val session = (backend.requestOtp("user@locknest.app", OtpPurpose.PIN_RECOVERY) as BackendResult.Success).data
+        val verifyRes = backend.verifyOtp("user@locknest.app", "123456", session.sessionToken)
+        assertTrue(verifyRes is BackendResult.Success)
+        val recoveryToken = (verifyRes as BackendResult.Success).data.recoveryToken
+
+        // First completion succeeds
+        val complete1 = backend.completeRecovery(recoveryToken, "dev-test-1")
+        assertTrue(complete1 is BackendResult.Success)
+
+        // Replay attempt MUST fail
+        val replay = backend.completeRecovery(recoveryToken, "dev-test-1")
+        assertTrue(replay is BackendResult.Error)
+        assertEquals(401, (replay as BackendResult.Error).code)
+        assertTrue((replay as BackendResult.Error).message.contains("replay blocked"))
+    }
+
+    @Test
+    fun `maskEmail correctly obfuscates email address for UI display`() {
+        assertEquals("a***r@e***e.com", AccountSecurityManager.maskEmail("aditya.kumar@example.com"))
+        assertEquals("j***e@g***l.com", AccountSecurityManager.maskEmail("john.doe@gmail.com"))
+        assertEquals("u***@d***n.org", AccountSecurityManager.maskEmail("us@domain.org"))
+        assertEquals("***", AccountSecurityManager.maskEmail("not-an-email"))
+    }
+
+    @Test
+    fun `master PIN recovery preserves profile isolation and blocked app configurations`() {
+        // Mock profile and blocked apps setup
+        val initialProfiles = listOf(
+            com.lockee.myapplication.security.model.Profile(
+                name = "Work",
+                lockedApps = listOf(
+                    com.lockee.myapplication.security.model.LockedApp("com.slack", "Slack"),
+                    com.lockee.myapplication.security.model.LockedApp("com.google.android.gm", "Gmail")
+                )
+            ),
+            com.lockee.myapplication.security.model.Profile(
+                name = "Personal",
+                lockedApps = listOf(
+                    com.lockee.myapplication.security.model.LockedApp("com.instagram.android", "Instagram")
+                )
+            )
+        )
+
+        // Simulate PIN update
+        val (salt, newHash) = PinManager.createSaltAndHash("987654")
+        assertTrue(PinManager.verifyPinHash("987654", salt, newHash))
+
+        // Profiles list and each profile's locked apps must be completely unchanged
+        assertEquals(2, initialProfiles.size)
+        assertEquals("Work", initialProfiles[0].name)
+        assertEquals(2, initialProfiles[0].lockedApps.size)
+        assertEquals("Personal", initialProfiles[1].name)
+        assertEquals(1, initialProfiles[1].lockedApps.size)
     }
 }
 

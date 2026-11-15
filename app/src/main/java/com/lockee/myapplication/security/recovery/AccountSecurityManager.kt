@@ -26,6 +26,7 @@ sealed class EmailValidationResult {
  * - OTPs expire and resend requests invalidate previous sessions.
  * - Recovery tokens are single-use and invalidated immediately upon PIN update.
  * - Sensitive onboarding state survives app restarts and allows safe resumption.
+ * - An email must NEVER be marked verified without successful real OTP verification.
  */
 object AccountSecurityManager {
 
@@ -34,6 +35,7 @@ object AccountSecurityManager {
     private const val KEY_EMAIL_VERIFIED = "email_verified"
     private const val KEY_SETUP_COMPLETED = "security_setup_completed"
     private const val KEY_SETUP_STEP = "security_setup_current_step"
+    private const val KEY_DEVICE_INSTALLATION_ID = "device_installation_id"
 
     // Session-level recovery token store (in-memory + secure short-lived pref)
     private const val KEY_ACTIVE_RECOVERY_TOKEN = "active_recovery_token"
@@ -103,6 +105,53 @@ object AccountSecurityManager {
         return prefs.getBoolean(KEY_EMAIL_VERIFIED, false)
     }
 
+    /**
+     * Determines whether a valid, verified recovery email exists.
+     * Forgot Master PIN recovery is only offered if this returns true.
+     */
+    fun hasVerifiedEmail(context: Context): Boolean {
+        val email = getRegisteredEmail(context)
+        return !email.isNullOrBlank() && isEmailVerified(context)
+    }
+
+    /**
+     * Formats an email for user-facing privacy display.
+     * Example: "aditya.kumar@example.com" -> "a***r@e***e.com"
+     */
+    fun maskEmail(rawEmail: String): String {
+        val clean = rawEmail.trim().lowercase()
+        val parts = clean.split("@")
+        if (parts.size != 2) return "***"
+        val user = parts[0]
+        val domain = parts[1]
+
+        val maskedUser = when {
+            user.length <= 2 -> user.first() + "***"
+            else -> "${user.first()}***${user.last()}"
+        }
+
+        val domainParts = domain.split(".")
+        val maskedDomain = if (domainParts.size >= 2) {
+            val dName = domainParts[0]
+            val dExt = domainParts.drop(1).joinToString(".")
+            val maskedDName = if (dName.length <= 2) dName.first() + "***" else "${dName.first()}***${dName.last()}"
+            "$maskedDName.$dExt"
+        } else {
+            domain.first() + "***"
+        }
+
+        return "$maskedUser@$maskedDomain"
+    }
+
+    fun getMaskedRegisteredEmail(context: Context): String? {
+        val email = getRegisteredEmail(context) ?: return null
+        return maskEmail(email)
+    }
+
+    /**
+     * Persists the recovery email.
+     * Note: In LockNest, an email is ONLY saved as an active recovery method if [verified] is true.
+     */
     fun saveRegisteredEmail(context: Context, email: String, verified: Boolean): Boolean {
         val validation = validateEmailFormat(email)
         if (validation !is EmailValidationResult.Valid) {
@@ -128,6 +177,7 @@ object AccountSecurityManager {
      * Checks whether an entered email matches the registered recovery email for PIN reset.
      */
     fun matchesRegisteredEmail(context: Context, candidateEmail: String): Boolean {
+        if (!hasVerifiedEmail(context)) return false
         val registered = getRegisteredEmail(context) ?: return false
         val validation = validateEmailFormat(candidateEmail)
         if (validation !is EmailValidationResult.Valid) return false
@@ -135,21 +185,48 @@ object AccountSecurityManager {
     }
 
     /**
-     * Issues a single-use recovery token upon successful backend OTP verification.
+     * Returns a stable installation device ID bound to this app installation.
+     */
+    fun getOrCreateDeviceId(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        var deviceId = prefs.getString(KEY_DEVICE_INSTALLATION_ID, null)
+        if (deviceId.isNullOrBlank()) {
+            deviceId = "locknest-dev-" + UUID.randomUUID().toString()
+            prefs.edit().putString(KEY_DEVICE_INSTALLATION_ID, deviceId).commit()
+        }
+        return deviceId
+    }
+
+    /**
+     * Records an active recovery authorization token issued by the backend.
+     */
+    fun recordServerRecoveryToken(context: Context, token: String, expiresAtMs: Long) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_ACTIVE_RECOVERY_TOKEN, token)
+            .putLong(KEY_RECOVERY_TOKEN_EXPIRES, expiresAtMs)
+            .commit()
+    }
+
+    /**
+     * Issues a local recovery token (if server token not directly passed).
      */
     fun issueRecoveryToken(context: Context): String {
         val token = UUID.randomUUID().toString()
         val expiresAt = System.currentTimeMillis() + (10 * 60 * 1000L) // 10 minutes validity
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putString(KEY_ACTIVE_RECOVERY_TOKEN, token)
-            .putLong(KEY_RECOVERY_TOKEN_EXPIRES, expiresAt)
-            .commit()
+        recordServerRecoveryToken(context, token, expiresAt)
         return token
     }
 
+    fun getActiveRecoveryToken(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val token = prefs.getString(KEY_ACTIVE_RECOVERY_TOKEN, null)
+        val expiresAt = prefs.getLong(KEY_RECOVERY_TOKEN_EXPIRES, 0L)
+        return if (token != null && System.currentTimeMillis() <= expiresAt) token else null
+    }
+
     /**
-     * Validates and atomically consumes the recovery token, ensuring it cannot be reused.
+     * Validates and atomically consumes the recovery token, ensuring it cannot be reused locally.
      */
     fun consumeRecoveryToken(context: Context, token: String): Boolean {
         if (token.isBlank()) return false
@@ -158,12 +235,10 @@ object AccountSecurityManager {
         val expiresAt = prefs.getLong(KEY_RECOVERY_TOKEN_EXPIRES, 0L)
 
         if (storedToken == null || storedToken != token || System.currentTimeMillis() > expiresAt) {
-            // Invalidate on suspicious or expired attempt
             invalidateRecoverySession(context)
             return false
         }
 
-        // Atomically invalidate token
         invalidateRecoverySession(context)
         return true
     }
@@ -184,4 +259,3 @@ object AccountSecurityManager {
         prefs.edit().clear().commit()
     }
 }
-

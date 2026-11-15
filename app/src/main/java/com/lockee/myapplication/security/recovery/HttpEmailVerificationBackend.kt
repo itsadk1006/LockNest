@@ -12,13 +12,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Production implementation of [EmailVerificationBackend] communicating over HTTPS.
+ * Production implementation of [EmailVerificationBackend] communicating with the LockNest REST API.
  *
  * Security Requirements:
  * - Never stores or transmits SMTP credentials from Android.
- * - Enforces TLS HTTPS connections for remote environments.
- * - OTPs are never logged.
- * - Timeouts are strictly enforced (10s connect, 10s read).
+ * - Enforces TLS HTTPS connections for remote production hosts.
+ * - OTPs are never logged or stored locally in plaintext.
+ * - Timeouts are strictly enforced (10s connect, 12s read).
+ * - Surfaces accurate provider errors (no fake success).
  */
 class HttpEmailVerificationBackend(
     private val context: Context,
@@ -37,11 +38,13 @@ class HttpEmailVerificationBackend(
         try {
             val url = URL("$baseUrl/api/v1/auth/health")
             val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
+                connectTimeout = 6000
+                readTimeout = 6000
                 requestMethod = "GET"
+                setRequestProperty("Accept", "application/json")
             }
-            if (conn.responseCode in 200..299) {
+            val code = conn.responseCode
+            if (code in 200..299) {
                 BackendStatus.READY
             } else {
                 BackendStatus.NETWORK_UNAVAILABLE
@@ -51,24 +54,23 @@ class HttpEmailVerificationBackend(
         }
     }
 
-    override suspend fun requestOtp(
+    override suspend fun registerEmail(
         email: String,
-        purpose: OtpPurpose
-    ): BackendResult<OtpSession> = withContext(Dispatchers.IO) {
+        deviceId: String?
+    ): BackendResult<Boolean> = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank()) {
             return@withContext BackendResult.Error(
                 code = 503,
-                message = "Email verification backend is not configured. Please configure your backend service endpoint in LockNest backend configuration.",
-                isNetworkError = false
+                message = "Verification backend endpoint is not configured in Settings."
             )
         }
 
         try {
-            val url = URL("$baseUrl/api/v1/auth/otp/send")
+            val url = URL("$baseUrl/api/v1/recovery/register")
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10000
-                readTimeout = 10000
+                readTimeout = 12000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "application/json")
@@ -76,7 +78,9 @@ class HttpEmailVerificationBackend(
 
             val requestJson = JsonObject().apply {
                 addProperty("email", email)
-                addProperty("purpose", purpose.name)
+                if (deviceId != null) {
+                    addProperty("deviceId", deviceId)
+                }
             }
 
             OutputStreamWriter(connection.outputStream).use { writer ->
@@ -85,12 +89,62 @@ class HttpEmailVerificationBackend(
             }
 
             val statusCode = connection.responseCode
-            val responseText = if (statusCode in 200..299) {
-                BufferedReader(InputStreamReader(connection.inputStream)).use { it.readText() }
+            val responseText = readResponse(connection, statusCode)
+
+            if (statusCode in 200..299) {
+                BackendResult.Success(true)
             } else {
-                val errorStream = connection.errorStream ?: connection.inputStream
-                BufferedReader(InputStreamReader(errorStream)).use { it.readText() }
+                val errorMsg = parseErrorMessage(responseText, "Failed to register recovery email ($statusCode).")
+                BackendResult.Error(code = statusCode, message = errorMsg)
             }
+        } catch (e: Exception) {
+            BackendResult.Error(
+                code = -1,
+                message = "Unable to connect to recovery server: ${e.localizedMessage ?: "Network error"}",
+                isNetworkError = true
+            )
+        }
+    }
+
+    override suspend fun requestOtp(
+        email: String,
+        purpose: OtpPurpose,
+        deviceId: String?
+    ): BackendResult<OtpSession> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) {
+            return@withContext BackendResult.Error(
+                code = 503,
+                message = "Verification backend endpoint is not configured in Settings. Please set your backend URL.",
+                isNetworkError = false
+            )
+        }
+
+        try {
+            val url = URL("$baseUrl/api/v1/recovery/otp/send")
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10000
+                readTimeout = 15000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+            }
+
+            val requestJson = JsonObject().apply {
+                addProperty("email", email)
+                addProperty("purpose", purpose.name)
+                if (deviceId != null) {
+                    addProperty("deviceId", deviceId)
+                }
+            }
+
+            OutputStreamWriter(connection.outputStream).use { writer ->
+                writer.write(requestJson.toString())
+                writer.flush()
+            }
+
+            val statusCode = connection.responseCode
+            val responseText = readResponse(connection, statusCode)
 
             if (statusCode in 200..299) {
                 val json = gson.fromJson(responseText, JsonObject::class.java)
@@ -105,15 +159,14 @@ class HttpEmailVerificationBackend(
                     )
                 )
             } else if (statusCode == 429) {
-                BackendResult.Error(
-                    code = 429,
-                    message = "Too many OTP requests. Please wait a moment before trying again."
-                )
+                val json = runCatching { gson.fromJson(responseText, JsonObject::class.java) }.getOrNull()
+                val errorMsg = json?.get("error")?.asString ?: "Too many OTP requests. Please wait before trying again."
+                BackendResult.Error(code = 429, message = errorMsg)
+            } else if (statusCode == 502) {
+                val errorMsg = parseErrorMessage(responseText, "Email provider rejected delivery. Check sending domain configuration.")
+                BackendResult.Error(code = 502, message = errorMsg)
             } else {
-                val errorObj = runCatching { gson.fromJson(responseText, JsonObject::class.java) }.getOrNull()
-                val errorMsg = errorObj?.get("error")?.asString
-                    ?: errorObj?.get("message")?.asString
-                    ?: "Failed to send verification email (HTTP $statusCode)."
+                val errorMsg = parseErrorMessage(responseText, "Failed to send verification code ($statusCode).")
                 BackendResult.Error(code = statusCode, message = errorMsg)
             }
         } catch (e: Exception) {
@@ -128,22 +181,23 @@ class HttpEmailVerificationBackend(
     override suspend fun verifyOtp(
         email: String,
         otp: String,
-        sessionToken: String
+        sessionToken: String,
+        deviceId: String?
     ): BackendResult<VerificationToken> = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank()) {
             return@withContext BackendResult.Error(
                 code = 503,
-                message = "Email verification backend is not configured. Please configure your backend service endpoint in LockNest backend configuration.",
+                message = "Verification backend endpoint is not configured in Settings.",
                 isNetworkError = false
             )
         }
 
         try {
-            val url = URL("$baseUrl/api/v1/auth/otp/verify")
+            val url = URL("$baseUrl/api/v1/recovery/otp/verify")
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10000
-                readTimeout = 10000
+                readTimeout = 12000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "application/json")
@@ -153,6 +207,9 @@ class HttpEmailVerificationBackend(
                 addProperty("email", email)
                 addProperty("otp", otp)
                 addProperty("sessionToken", sessionToken)
+                if (deviceId != null) {
+                    addProperty("deviceId", deviceId)
+                }
             }
 
             OutputStreamWriter(connection.outputStream).use { writer ->
@@ -161,16 +218,11 @@ class HttpEmailVerificationBackend(
             }
 
             val statusCode = connection.responseCode
-            val responseText = if (statusCode in 200..299) {
-                BufferedReader(InputStreamReader(connection.inputStream)).use { it.readText() }
-            } else {
-                val errorStream = connection.errorStream ?: connection.inputStream
-                BufferedReader(InputStreamReader(errorStream)).use { it.readText() }
-            }
+            val responseText = readResponse(connection, statusCode)
 
             if (statusCode in 200..299) {
                 val json = gson.fromJson(responseText, JsonObject::class.java)
-                val recoveryToken = json.get("recoveryToken")?.asString ?: java.util.UUID.randomUUID().toString()
+                val recoveryToken = json.get("recoveryToken")?.asString ?: ""
                 val expiresInSeconds = json.get("expiresInSeconds")?.asLong ?: 600L
                 BackendResult.Success(
                     VerificationToken(
@@ -180,15 +232,13 @@ class HttpEmailVerificationBackend(
                     )
                 )
             } else if (statusCode == 401 || statusCode == 400) {
-                BackendResult.Error(
-                    code = statusCode,
-                    message = "Invalid or expired OTP. Please check the code and try again."
-                )
+                val errorMsg = parseErrorMessage(responseText, "Invalid or expired verification code.")
+                BackendResult.Error(code = statusCode, message = errorMsg)
+            } else if (statusCode == 429) {
+                val errorMsg = parseErrorMessage(responseText, "Maximum verification attempts exceeded. Session locked.")
+                BackendResult.Error(code = 429, message = errorMsg)
             } else {
-                val errorObj = runCatching { gson.fromJson(responseText, JsonObject::class.java) }.getOrNull()
-                val errorMsg = errorObj?.get("error")?.asString
-                    ?: errorObj?.get("message")?.asString
-                    ?: "OTP verification failed (HTTP $statusCode)."
+                val errorMsg = parseErrorMessage(responseText, "OTP verification failed (HTTP $statusCode).")
                 BackendResult.Error(code = statusCode, message = errorMsg)
             }
         } catch (e: Exception) {
@@ -199,5 +249,119 @@ class HttpEmailVerificationBackend(
             )
         }
     }
-}
 
+    override suspend fun completeRecovery(
+        recoveryToken: String,
+        deviceId: String?
+    ): BackendResult<Boolean> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) {
+            return@withContext BackendResult.Error(
+                code = 503,
+                message = "Verification backend endpoint is not configured."
+            )
+        }
+
+        try {
+            val url = URL("$baseUrl/api/v1/recovery/complete")
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10000
+                readTimeout = 12000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+            }
+
+            val requestJson = JsonObject().apply {
+                addProperty("recoveryToken", recoveryToken)
+                if (deviceId != null) {
+                    addProperty("deviceId", deviceId)
+                }
+            }
+
+            OutputStreamWriter(connection.outputStream).use { writer ->
+                writer.write(requestJson.toString())
+                writer.flush()
+            }
+
+            val statusCode = connection.responseCode
+            val responseText = readResponse(connection, statusCode)
+
+            if (statusCode in 200..299) {
+                BackendResult.Success(true)
+            } else {
+                val errorMsg = parseErrorMessage(responseText, "Recovery authorization invalid or expired.")
+                BackendResult.Error(code = statusCode, message = errorMsg)
+            }
+        } catch (e: Exception) {
+            BackendResult.Error(
+                code = -1,
+                message = "Unable to contact recovery backend: ${e.localizedMessage ?: "Network error"}",
+                isNetworkError = true
+            )
+        }
+    }
+
+    override suspend fun checkEmailStatus(
+        email: String
+    ): BackendResult<EmailStatusResult> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) {
+            return@withContext BackendResult.Error(
+                code = 503,
+                message = "Verification backend endpoint is not configured."
+            )
+        }
+
+        try {
+            val encodedEmail = java.net.URLEncoder.encode(email, "UTF-8")
+            val url = URL("$baseUrl/api/v1/recovery/status?email=$encodedEmail")
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("Accept", "application/json")
+            }
+
+            val statusCode = connection.responseCode
+            val responseText = readResponse(connection, statusCode)
+
+            if (statusCode in 200..299) {
+                val json = gson.fromJson(responseText, JsonObject::class.java)
+                val isVerified = json.get("isVerified")?.asBoolean ?: false
+                val isRegistered = json.get("registered")?.asBoolean ?: false
+                BackendResult.Success(
+                    EmailStatusResult(
+                        email = email,
+                        isRegistered = isRegistered,
+                        isVerified = isVerified
+                    )
+                )
+            } else {
+                val errorMsg = parseErrorMessage(responseText, "Failed to inspect recovery email status.")
+                BackendResult.Error(code = statusCode, message = errorMsg)
+            }
+        } catch (e: Exception) {
+            BackendResult.Error(
+                code = -1,
+                message = "Network error inspecting status: ${e.localizedMessage ?: "Connection failed"}",
+                isNetworkError = true
+            )
+        }
+    }
+
+    private fun readResponse(conn: HttpURLConnection, statusCode: Int): String {
+        val stream = if (statusCode in 200..299) {
+            conn.inputStream
+        } else {
+            conn.errorStream ?: conn.inputStream
+        }
+        return BufferedReader(InputStreamReader(stream)).use { it.readText() }
+    }
+
+    private fun parseErrorMessage(jsonText: String, fallback: String): String {
+        return runCatching {
+            val json = gson.fromJson(jsonText, JsonObject::class.java)
+            json.get("error")?.asString ?: json.get("message")?.asString ?: fallback
+        }.getOrDefault(fallback)
+    }
+}

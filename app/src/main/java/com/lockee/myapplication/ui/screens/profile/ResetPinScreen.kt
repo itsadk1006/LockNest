@@ -110,6 +110,8 @@ fun ResetPinScreen(
     var changeStep by remember { mutableStateOf(ChangePinStep.VERIFY_CURRENT_PIN) }
 
     // Screen 1: Email verification states
+    val hasVerifiedRecoveryEmail = remember { AccountSecurityManager.hasVerifiedEmail(activity) }
+    val maskedRegisteredEmail = remember { AccountSecurityManager.getMaskedRegisteredEmail(activity) }
     val registeredEmail = remember { AccountSecurityManager.getRegisteredEmail(activity) ?: "" }
     var enteredEmail by remember { mutableStateOf(if (registeredEmail.isNotEmpty()) registeredEmail else "") }
     var enteredOtp by remember { mutableStateOf("") }
@@ -195,22 +197,20 @@ fun ResetPinScreen(
         otpErrorMessage = null
         infoMessage = null
 
-        val emailValidation = AccountSecurityManager.validateEmailFormat(enteredEmail)
+        val targetEmail = if (hasVerifiedRecoveryEmail) registeredEmail else enteredEmail.trim()
+        val emailValidation = AccountSecurityManager.validateEmailFormat(targetEmail)
         if (emailValidation !is com.lockee.myapplication.security.recovery.EmailValidationResult.Valid) {
             emailErrorMessage = (emailValidation as com.lockee.myapplication.security.recovery.EmailValidationResult.Invalid).reason
         } else {
             val cleanEmail = emailValidation.normalizedEmail
-            // Check that entered email matches registered email (Requirement 1)
-            val storedEmail = AccountSecurityManager.getRegisteredEmail(activity)
-            if (storedEmail != null && !storedEmail.equals(cleanEmail, ignoreCase = true)) {
-                emailErrorMessage = "This email address does not match your registered recovery email."
-            } else if (resendCount >= AccountSecurityManager.MAX_RESEND_COUNT) {
+            val deviceId = AccountSecurityManager.getOrCreateDeviceId(activity)
+            if (resendCount >= AccountSecurityManager.MAX_RESEND_COUNT) {
                 emailErrorMessage = "Maximum OTP requests reached. Please wait before requesting another code."
             } else {
                 isSendingOtp = true
                 coroutineScope.launch {
                     val backend = LockNestBackendProvider.getBackend(activity)
-                    when (val result = backend.requestOtp(cleanEmail, OtpPurpose.PIN_RECOVERY)) {
+                    when (val result = backend.requestOtp(cleanEmail, OtpPurpose.PIN_RECOVERY, deviceId)) {
                         is BackendResult.Success -> {
                             isSendingOtp = false
                             otpSessionToken = result.data.sessionToken
@@ -219,7 +219,7 @@ fun ResetPinScreen(
                             resendCount += 1
                             failedOtpAttempts = 0
                             enteredOtp = ""
-                            infoMessage = "Verification code dispatched to $cleanEmail. Enter the 6-digit code below."
+                            infoMessage = "Verification code dispatched to ${maskedRegisteredEmail ?: cleanEmail}. Enter the 6-digit code below."
                         }
                         is BackendResult.Error -> {
                             isSendingOtp = false
@@ -238,6 +238,8 @@ fun ResetPinScreen(
         infoMessage = null
 
         val token = otpSessionToken
+        val targetEmail = if (hasVerifiedRecoveryEmail) registeredEmail else enteredEmail.trim()
+        val deviceId = AccountSecurityManager.getOrCreateDeviceId(activity)
         if (token == null) {
             otpErrorMessage = "Please request a verification code first."
         } else if (System.currentTimeMillis() > otpExpiresAtMs) {
@@ -251,11 +253,13 @@ fun ResetPinScreen(
             isVerifyingOtp = true
             coroutineScope.launch {
                 val backend = LockNestBackendProvider.getBackend(activity)
-                when (val result = backend.verifyOtp(enteredEmail.trim(), enteredOtp.trim(), token)) {
+                when (val result = backend.verifyOtp(targetEmail, enteredOtp.trim(), token, deviceId)) {
                     is BackendResult.Success -> {
                         isVerifyingOtp = false
-                        // Issue single-use recovery token
-                        recoveryToken = AccountSecurityManager.issueRecoveryToken(activity)
+                        // Backend issued single-use recovery token
+                        val serverToken = result.data.recoveryToken
+                        recoveryToken = serverToken
+                        AccountSecurityManager.recordServerRecoveryToken(activity, serverToken, result.data.expiresAtMs)
                         // Advance to Screen 2: Enter New Master PIN
                         recoveryStep = RecoveryStep.ENTER_NEW_PIN
                         enteredPinDigits = ""
@@ -279,8 +283,13 @@ fun ResetPinScreen(
     // Finalize PIN update and state persistence
     val finalizePinUpdate: (Boolean) -> Unit = { biometricUsed ->
         val token = recoveryToken
+        val deviceId = AccountSecurityManager.getOrCreateDeviceId(activity)
         if (isRecoveryFlow && token != null) {
-            // Atomically consume recovery token
+            // Atomically consume recovery authorization token on the backend
+            coroutineScope.launch {
+                val backend = LockNestBackendProvider.getBackend(activity)
+                backend.completeRecovery(token, deviceId)
+            }
             AccountSecurityManager.consumeRecoveryToken(activity, token)
         }
         // Save new Master PIN securely using PBKDF2
@@ -410,70 +419,51 @@ fun ResetPinScreen(
 
                         Spacer(modifier = Modifier.height(26.dp))
 
-                        // Registered Email Input Card
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = LockeeDarkSurface),
-                            border = BorderStroke(1.dp, LockeeDarkBorder)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(20.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                        if (!hasVerifiedRecoveryEmail) {
+                            // Clear explanation when no verified recovery email exists
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = LockeeDarkSurface),
+                                border = BorderStroke(1.dp, LockeeDarkBorder)
                             ) {
-                                Text(
-                                    text = "Registered Email",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = LockeeTextSecondaryDark
-                                )
-
-                                CustomTextField(
-                                    value = enteredEmail,
-                                    onValueChange = {
-                                        enteredEmail = it
-                                        emailErrorMessage = null
-                                    },
-                                    placeholder = "Enter registered email",
-                                    leadingIcon = Icons.Default.Email,
-                                    singleLine = true,
-                                    isError = emailErrorMessage != null,
-                                    errorMessage = emailErrorMessage,
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Email,
-                                        imeAction = ImeAction.Done
-                                    ),
-                                    keyboardActions = KeyboardActions(onDone = { handleSendOtp() }),
-                                    containerColor = Color(0x22FFFFFF)
-                                )
-
-                                CustomButton(
-                                    text = if (isSendingOtp) "Sending Code..." else if (otpSessionToken != null) "Resend Code" else "Send Verification Code",
-                                    onClick = handleSendOtp,
-                                    enabled = !isSendingOtp && resendCooldownSeconds == 0L,
-                                    isLoading = isSendingOtp,
-                                    containerColor = LockeePrimaryBlue,
-                                    contentColor = Color.White
-                                )
-
-                                if (resendCooldownSeconds > 0L) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(22.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = null,
+                                        tint = LockeeWarningYellow,
+                                        modifier = Modifier.size(36.dp)
+                                    )
                                     Text(
-                                        text = "Resend available in ${resendCooldownSeconds}s",
-                                        fontSize = 12.sp,
+                                        text = "No Verified Recovery Email",
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "For security reasons, Master PIN recovery is only available when a verified recovery email address has been configured. Because no verified email was found on this device, recovery cannot proceed.",
+                                        fontSize = 13.sp,
                                         color = LockeeTextSecondaryDark,
                                         textAlign = TextAlign.Center,
-                                        modifier = Modifier.fillMaxWidth()
+                                        lineHeight = 19.sp
+                                    )
+                                    CustomButton(
+                                        text = "Return to Lock Screen",
+                                        onClick = { finishFlow(false) },
+                                        containerColor = LockeePrimaryBlue,
+                                        contentColor = Color.White
                                     )
                                 }
                             }
-                        }
-
-                        // OTP Input Card (Shown after dispatch)
-                        if (otpSessionToken != null) {
-                            Spacer(modifier = Modifier.height(18.dp))
-
+                        } else {
+                            // Registered Email Card with masked email display
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(20.dp),
@@ -484,60 +474,139 @@ fun ResetPinScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "Enter 6-Digit Code",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = LockeeTextSecondaryDark
-                                        )
+                                    Text(
+                                        text = "Registered Recovery Email",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = LockeeTextSecondaryDark
+                                    )
 
-                                        val remainingSeconds = ((otpExpiresAtMs - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
-                                        val minutes = remainingSeconds / 60
-                                        val seconds = remainingSeconds % 60
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0x22FFFFFF),
+                                        border = BorderStroke(1.dp, LockeeDarkBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Email,
+                                                contentDescription = null,
+                                                tint = LockeePrimaryBlue,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Text(
+                                                text = maskedRegisteredEmail ?: registeredEmail,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+
+                                    if (emailErrorMessage != null) {
                                         Text(
-                                            text = "Expires in %02d:%02d".format(minutes, seconds),
+                                            text = emailErrorMessage ?: "",
                                             fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (remainingSeconds < 60) LockeeRed else LockeeWarningYellow
+                                            color = LockeeRed
                                         )
                                     }
 
-                                    CustomTextField(
-                                        value = enteredOtp,
-                                        onValueChange = {
-                                            if (it.length <= 6 && it.all { ch -> ch.isDigit() }) {
-                                                enteredOtp = it
-                                                otpErrorMessage = null
-                                            }
-                                        },
-                                        placeholder = "6-digit OTP",
-                                        leadingIcon = Icons.Default.Lock,
-                                        singleLine = true,
-                                        isError = otpErrorMessage != null,
-                                        errorMessage = otpErrorMessage,
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Number,
-                                            imeAction = ImeAction.Done
-                                        ),
-                                        keyboardActions = KeyboardActions(onDone = { handleVerifyOtp() }),
-                                        containerColor = Color(0x22FFFFFF)
-                                    )
-
                                     CustomButton(
-                                        text = if (isVerifyingOtp) "Verifying..." else "Verify Code",
-                                        onClick = handleVerifyOtp,
-                                        enabled = !isVerifyingOtp && enteredOtp.length == 6,
-                                        isLoading = isVerifyingOtp,
-                                        containerColor = LockeeGreen,
+                                        text = if (isSendingOtp) "Sending Code..." else if (otpSessionToken != null) "Resend Code" else "Send Verification Code",
+                                        onClick = handleSendOtp,
+                                        enabled = !isSendingOtp && resendCooldownSeconds == 0L,
+                                        isLoading = isSendingOtp,
+                                        containerColor = LockeePrimaryBlue,
                                         contentColor = Color.White
                                     )
+
+                                    if (resendCooldownSeconds > 0L) {
+                                        Text(
+                                            text = "Resend available in ${resendCooldownSeconds}s",
+                                            fontSize = 12.sp,
+                                            color = LockeeTextSecondaryDark,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+
+                            // OTP Input Card (Shown after dispatch)
+                            if (otpSessionToken != null) {
+                                Spacer(modifier = Modifier.height(18.dp))
+
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = CardDefaults.cardColors(containerColor = LockeeDarkSurface),
+                                    border = BorderStroke(1.dp, LockeeDarkBorder)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(20.dp),
+                                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "Enter 6-Digit Code",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = LockeeTextSecondaryDark
+                                            )
+
+                                            val remainingSeconds = ((otpExpiresAtMs - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+                                            val minutes = remainingSeconds / 60
+                                            val seconds = remainingSeconds % 60
+                                            Text(
+                                                text = "Expires in %02d:%02d".format(minutes, seconds),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (remainingSeconds < 60) LockeeRed else LockeeWarningYellow
+                                            )
+                                        }
+
+                                        CustomTextField(
+                                            value = enteredOtp,
+                                            onValueChange = {
+                                                if (it.length <= 6 && it.all { ch -> ch.isDigit() }) {
+                                                    enteredOtp = it
+                                                    otpErrorMessage = null
+                                                }
+                                            },
+                                            placeholder = "6-digit OTP",
+                                            leadingIcon = Icons.Default.Lock,
+                                            singleLine = true,
+                                            isError = otpErrorMessage != null,
+                                            errorMessage = otpErrorMessage,
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Number,
+                                                imeAction = ImeAction.Done
+                                            ),
+                                            keyboardActions = KeyboardActions(onDone = { handleVerifyOtp() }),
+                                            containerColor = Color(0x22FFFFFF)
+                                        )
+
+                                        CustomButton(
+                                            text = if (isVerifyingOtp) "Verifying..." else "Verify Code",
+                                            onClick = handleVerifyOtp,
+                                            enabled = !isVerifyingOtp && enteredOtp.length == 6,
+                                            isLoading = isVerifyingOtp,
+                                            containerColor = LockeeGreen,
+                                            contentColor = Color.White
+                                        )
+                                    }
                                 }
                             }
                         }

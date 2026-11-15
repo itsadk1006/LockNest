@@ -94,6 +94,8 @@ fun SecuritySetupScreen(
     var enteredEmail by remember {
         mutableStateOf(AccountSecurityManager.getRegisteredEmail(context) ?: "")
     }
+    var backendUrlInput by remember { mutableStateOf(BackendConfig.getBaseUrl(context)) }
+    var isBackendConfigured by remember { mutableStateOf(BackendConfig.isConfigured(context)) }
     var enteredOtp by remember { mutableStateOf("") }
     var otpSessionToken by remember { mutableStateOf<String?>(null) }
     var otpExpiresAtMs by remember { mutableStateOf(0L) }
@@ -141,10 +143,13 @@ fun SecuritySetupScreen(
             emailErrorMessage = (validation as EmailValidationResult.Invalid).reason
         } else {
             val cleanEmail = validation.normalizedEmail
+            val deviceId = AccountSecurityManager.getOrCreateDeviceId(context)
             isSendingOtp = true
             coroutineScope.launch {
                 val backend = LockNestBackendProvider.getBackend(context)
-                when (val result = backend.requestOtp(cleanEmail, OtpPurpose.REGISTRATION)) {
+                // Register email pending verification
+                backend.registerEmail(cleanEmail, deviceId)
+                when (val result = backend.requestOtp(cleanEmail, OtpPurpose.REGISTRATION, deviceId)) {
                     is BackendResult.Success -> {
                         isSendingOtp = false
                         otpSessionToken = result.data.sessionToken
@@ -167,6 +172,7 @@ fun SecuritySetupScreen(
         otpErrorMessage = null
 
         val token = otpSessionToken
+        val deviceId = AccountSecurityManager.getOrCreateDeviceId(context)
         if (token == null) {
             otpErrorMessage = "Please request a verification code first."
         } else if (System.currentTimeMillis() > otpExpiresAtMs) {
@@ -177,10 +183,10 @@ fun SecuritySetupScreen(
             isVerifyingOtp = true
             coroutineScope.launch {
                 val backend = LockNestBackendProvider.getBackend(context)
-                when (val result = backend.verifyOtp(enteredEmail.trim(), enteredOtp.trim(), token)) {
+                when (val result = backend.verifyOtp(enteredEmail.trim(), enteredOtp.trim(), token, deviceId)) {
                     is BackendResult.Success -> {
                         isVerifyingOtp = false
-                        // Save email as verified
+                        // Save email as verified (ONLY verified email can be saved)
                         AccountSecurityManager.saveRegisteredEmail(context, enteredEmail.trim(), verified = true)
                         // Advance to Step 3
                         currentStep = SecuritySetupStep.ENABLE_BIOMETRIC
@@ -535,7 +541,7 @@ fun SecuritySetupScreen(
                         )
                     }
 
-                    if (!BackendConfig.isConfigured(context)) {
+                    if (!BackendConfig.isConfigured(context) && !isBackendConfigured) {
                         Spacer(modifier = Modifier.height(18.dp))
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -545,7 +551,7 @@ fun SecuritySetupScreen(
                         ) {
                             Column(
                                 modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -558,39 +564,37 @@ fun SecuritySetupScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = "Backend Service Required for Real OTP",
+                                        text = "Verification Server Required",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
                                     )
                                 }
                                 Text(
-                                    text = "No verification server is currently configured. In a production deployment, this step sends a one-time code to confirm email ownership. You may save this email and configure your endpoint later in Settings.",
+                                    text = "LockNest enforces real email OTP verification. An email cannot be registered without successful verification through your Flask backend.",
                                     fontSize = 12.sp,
                                     color = LockeeTextSecondaryDark,
                                     lineHeight = 17.sp
                                 )
-
-                                TextButton(
+                                CustomTextField(
+                                    value = backendUrlInput,
+                                    onValueChange = { backendUrlInput = it },
+                                    placeholder = "http://10.0.2.2:5000 or https://api.domain.com",
+                                    singleLine = true,
+                                    containerColor = Color(0x22FFFFFF)
+                                )
+                                CustomButton(
+                                    text = "Save Server Endpoint",
                                     onClick = {
-                                        val validation = AccountSecurityManager.validateEmailFormat(enteredEmail)
-                                        if (validation is EmailValidationResult.Valid) {
-                                            AccountSecurityManager.saveRegisteredEmail(context, validation.normalizedEmail, verified = false)
-                                            currentStep = SecuritySetupStep.ENABLE_BIOMETRIC
-                                            AccountSecurityManager.setSetupStep(context, SecuritySetupStep.ENABLE_BIOMETRIC)
-                                        } else {
-                                            emailErrorMessage = "Please enter a valid email format to proceed."
+                                        if (backendUrlInput.isNotBlank()) {
+                                            BackendConfig.setBaseUrl(context, backendUrlInput.trim())
+                                            isBackendConfigured = true
                                         }
                                     },
-                                    modifier = Modifier.align(Alignment.End)
-                                ) {
-                                    Text(
-                                        text = "Proceed with Unverified Email",
-                                        color = LockeePrimaryBlue,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                                    enabled = backendUrlInput.isNotBlank(),
+                                    containerColor = LockeePrimaryBlue,
+                                    contentColor = Color.White
+                                )
                             }
                         }
                     }

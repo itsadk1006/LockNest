@@ -35,6 +35,24 @@ data class VerificationToken(
 )
 
 /**
+ * Result returned upon verifying a registration OTP.
+ */
+data class RegistrationVerifyResult(
+    val verified: Boolean,
+    val email: String,
+    val message: String
+)
+
+/**
+ * Result returned when querying recovery status from the backend.
+ */
+data class EmailStatusResult(
+    val email: String,
+    val isRegistered: Boolean,
+    val isVerified: Boolean
+)
+
+/**
  * Explicit result wrapper representing backend operation status.
  */
 sealed class BackendResult<out T> {
@@ -54,4 +72,3 @@ enum class BackendStatus {
     NOT_CONFIGURED,
     NETWORK_UNAVAILABLE
 }
-
