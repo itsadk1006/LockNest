@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +37,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.lockee.myapplication.AppLockService
 import com.lockee.myapplication.LockStateManager
+import com.lockee.myapplication.ProtectionState
 import com.lockee.myapplication.R
 import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.PinManager
@@ -79,10 +81,14 @@ fun ProfileScreen() {
 
     val deviceAdminLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) {
+    ) { result ->
+        Log.d("LockNestDeviceAdmin", "Step 9: Activation screen result received: resultCode=${result.resultCode}")
         LockStateManager.isAwaitingExternalAuth = false
+        ProtectionState.isDeviceAdminActivationInProgress = false
         val isActive = DeviceAdminManager.isDeviceAdminActive(context)
+        Log.d("LockNestDeviceAdmin", "Step 10: isAdminActive() check: isActive=$isActive")
         isDeviceAdminActive = isActive
+        Log.d("LockNestDeviceAdmin", "Step 11: Dashboard refreshed with isDeviceAdminActive=$isActive")
         if (isActive) {
             Toast.makeText(context, "Anti-Tamper Protection Active", Toast.LENGTH_SHORT).show()
         } else {
@@ -94,14 +100,19 @@ fun ProfileScreen() {
         profiles = ProfileManager.getProfiles(context)
         activeProfile = ProfileManager.getActiveProfile(context)
         isServiceEnabled = isAccessibilityServiceEnabled(context, AppLockService::class.java)
-        isDeviceAdminActive = DeviceAdminManager.isDeviceAdminActive(context)
+        val active = DeviceAdminManager.isDeviceAdminActive(context)
+        isDeviceAdminActive = active
+        Log.d("LockNestDeviceAdmin", "refreshData: isDeviceAdminActive=$active, isServiceEnabled=$isServiceEnabled")
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                LockStateManager.isAwaitingExternalAuth = false
+                ProtectionState.isDeviceAdminActivationInProgress = false
                 refreshData()
+                Log.d("LockNestDeviceAdmin", "Step 11: Dashboard resumed, refreshed status: isDeviceAdminActive=$isDeviceAdminActive")
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -113,16 +124,39 @@ fun ProfileScreen() {
             title = "Master PIN Required",
             subtitle = "Enter your 6-digit Master PIN to activate Device Administrator protection.",
             verifyAndAdvance = { candidatePin ->
-                !RateLimitManager.isLockedOut(context) &&
+                val ok = !RateLimitManager.isLockedOut(context) &&
                     PinManager.verifyPin(context, candidatePin)
+                if (ok) {
+                    Log.d("LockNestDeviceAdmin", "Step 4: Master PIN verified successfully")
+                } else {
+                    Log.w("LockNestDeviceAdmin", "Step 4: Master PIN verification failed")
+                }
+                ok
             },
             onVerified = {
+                Log.d("LockNestDeviceAdmin", "Step 5: Activation-flow state changed to in-progress")
                 showPinVerificationForDeviceAdmin = false
                 LockStateManager.isAwaitingExternalAuth = true
-                deviceAdminLauncher.launch(DeviceAdminManager.createEnableAdminIntent(context))
+                ProtectionState.isDeviceAdminActivationInProgress = true
+                try {
+                    val componentName = DeviceAdminManager.getDeviceAdminComponent(context)
+                    Log.d("LockNestDeviceAdmin", "Step 6: Device Administrator ComponentName: $componentName")
+                    val intent = DeviceAdminManager.createEnableAdminIntent(context)
+                    Log.d("LockNestDeviceAdmin", "Step 7: Activation Intent created with action=${intent.action}")
+                    Log.d("LockNestDeviceAdmin", "Step 8: Launching Device Administrator activation screen")
+                    deviceAdminLauncher.launch(intent)
+                } catch (e: Exception) {
+                    Log.e("LockNestDeviceAdmin", "Step 8: Failed to launch Device Administrator activation screen", e)
+                    LockStateManager.isAwaitingExternalAuth = false
+                    ProtectionState.isDeviceAdminActivationInProgress = false
+                    Toast.makeText(context, "Failed to launch Device Administrator activation: ${e.localizedMessage ?: "Unknown error"}", Toast.LENGTH_LONG).show()
+                }
             },
             onCancel = {
+                Log.d("LockNestDeviceAdmin", "Step 4: Master PIN verification cancelled by user")
                 showPinVerificationForDeviceAdmin = false
+                LockStateManager.isAwaitingExternalAuth = false
+                ProtectionState.isDeviceAdminActivationInProgress = false
                 Toast.makeText(context, "Device Administrator activation cancelled.", Toast.LENGTH_SHORT).show()
             }
         )
@@ -244,7 +278,16 @@ fun ProfileScreen() {
                     AntiTamperCard(
                         isActive = isDeviceAdminActive,
                         onActivateClick = {
-                            showPinVerificationForDeviceAdmin = true
+                            Log.d("LockNestDeviceAdmin", "Step 1: Activate Protection button clicked")
+                            val currentlyActive = DeviceAdminManager.isDeviceAdminActive(context)
+                            Log.d("LockNestDeviceAdmin", "Step 2: Current administrator status checked: isActive=$currentlyActive")
+                            if (currentlyActive) {
+                                isDeviceAdminActive = true
+                                Toast.makeText(context, "Anti-Tamper Protection is already active.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Log.d("LockNestDeviceAdmin", "Step 3: Launching Master PIN verification view")
+                                showPinVerificationForDeviceAdmin = true
+                            }
                         }
                     )
                 }

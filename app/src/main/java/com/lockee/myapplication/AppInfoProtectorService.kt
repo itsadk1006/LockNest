@@ -2,6 +2,7 @@ package com.lockee.myapplication
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.lockee.myapplication.security.ActivityLogManager
@@ -22,12 +23,19 @@ class AppInfoProtectorService : AccessibilityService() {
         }
     }
 
+    private var lastInterceptedPackage: String? = null
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.packageName == null) return
 
         val packageName = event.packageName.toString()
 
         if (packageName == applicationContext.packageName) return
+
+        if (ProtectionState.isDeviceAdminActivationInProgress) {
+            Log.d("LockNestDeviceAdmin", "AppInfoProtectorService: Device Admin activation in progress, bypassing interception")
+            return
+        }
 
         val isTargetSystemPackage = packageName.contains("settings", ignoreCase = true) ||
             packageName.contains("packageinstaller", ignoreCase = true) ||
@@ -38,6 +46,7 @@ class AppInfoProtectorService : AccessibilityService() {
 
             if (isProtectedPage(rootNode)) {
                 if (!ProtectionState.isAppInfoUnlocked) {
+                    lastInterceptedPackage = packageName
                     showLockScreen()
                 }
             }
@@ -58,12 +67,21 @@ class AppInfoProtectorService : AccessibilityService() {
 
         if (!hasAppReference) return false
 
+        // Never intercept the Device Administrator ACTIVATION screen
+        val isActivationScreen = containsTextOrContentDescription(rootNode, "Activate this device admin app") ||
+            (containsTextOrContentDescription(rootNode, "Activate") && !containsTextOrContentDescription(rootNode, "Deactivate"))
+
+        if (isActivationScreen) {
+            Log.d("LockNestDeviceAdmin", "AppInfoProtectorService: Detected Device Administrator activation screen, bypassing interception")
+            return false
+        }
+
         val triggers = listOf(
             "Force stop", "Uninstall", "Disable", "Remove", "Delete",
             "Clear storage", "Clear cache", "Clear data",
-            "Manage space", "Manage storage", "Storage", "Storage & cache",
-            "Permissions", "App permissions", "Set as default", "Stop", "End", "Close",
-            "Deactivate", "Device admin", "Deactivate this device admin app"
+            "Manage space", "Manage storage", "Storage & cache",
+            "Permissions", "App permissions",
+            "Deactivate", "Deactivate this device admin app"
         )
 
         for (trigger in triggers) {
@@ -99,7 +117,7 @@ class AppInfoProtectorService : AccessibilityService() {
             if (ProtectionState.isAppInfoUnlocked) return
 
             val intent = Intent(this, LockScreenActivity::class.java).apply {
-                putExtra("LOCKED_APP_PACKAGE", packageName)
+                putExtra("LOCKED_APP_PACKAGE", lastInterceptedPackage ?: packageName)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)

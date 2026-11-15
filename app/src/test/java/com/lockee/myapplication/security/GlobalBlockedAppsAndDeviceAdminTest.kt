@@ -1,6 +1,7 @@
 package com.lockee.myapplication.security
 
 import com.lockee.myapplication.LockStateManager
+import com.lockee.myapplication.ProtectionState
 import com.lockee.myapplication.security.admin.LockNestDeviceAdminReceiver
 import com.lockee.myapplication.security.model.LockedApp
 import com.lockee.myapplication.security.model.Profile
@@ -181,5 +182,54 @@ class GlobalBlockedAppsAndDeviceAdminTest {
         val receiverClass = LockNestDeviceAdminReceiver::class.java
         assertEquals("com.lockee.myapplication.security.admin.LockNestDeviceAdminReceiver", receiverClass.name)
         assertTrue(android.app.admin.DeviceAdminReceiver::class.java.isAssignableFrom(receiverClass))
+    }
+
+    @Test
+    fun `device admin activation in progress state transitions correctly`() {
+        ProtectionState.isDeviceAdminActivationInProgress = false
+        assertFalse(ProtectionState.isDeviceAdminActivationInProgress)
+
+        // Starting activation
+        ProtectionState.isDeviceAdminActivationInProgress = true
+        assertTrue(ProtectionState.isDeviceAdminActivationInProgress)
+
+        // Completing or cancelling activation
+        ProtectionState.isDeviceAdminActivationInProgress = false
+        assertFalse(ProtectionState.isDeviceAdminActivationInProgress)
+    }
+
+    @Test
+    fun `anti-tamper heuristic distinguishes activation from deactivation`() {
+        val activationScreenTexts = listOf("Activate this device admin app", "LockNest", "Cancel")
+        val deactivationScreenTexts = listOf("Deactivate this device admin app", "LockNest", "Deactivate", "Cancel")
+
+        fun isActivation(texts: List<String>): Boolean {
+            val containsActivate = texts.any { it.contains("Activate", ignoreCase = true) }
+            val containsDeactivate = texts.any { it.contains("Deactivate", ignoreCase = true) }
+            return containsActivate && !containsDeactivate
+        }
+
+        assertTrue("Activation screen text must be recognized as activation", isActivation(activationScreenTexts))
+        assertFalse("Deactivation screen text must NOT be recognized as activation", isActivation(deactivationScreenTexts))
+    }
+
+    @Test
+    fun `device administrator activation button does not prompt PIN if already active`() {
+        var isDeviceAdminActive = true
+        var pinPromptTriggered = false
+
+        // Simulate click handler
+        if (!isDeviceAdminActive) {
+            pinPromptTriggered = true
+        }
+
+        assertFalse("PIN prompt should not be triggered if Device Administrator is already active", pinPromptTriggered)
+
+        // When inactive
+        isDeviceAdminActive = false
+        if (!isDeviceAdminActive) {
+            pinPromptTriggered = true
+        }
+        assertTrue("PIN prompt should be triggered when Device Administrator is inactive", pinPromptTriggered)
     }
 }

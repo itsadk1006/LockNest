@@ -4,7 +4,9 @@ import android.app.Activity
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.util.Log
 import com.lockee.myapplication.R
 
 /**
@@ -39,16 +41,29 @@ object DeviceAdminManager {
      * Creates an Intent to prompt the user to activate LockNest as a Device Administrator.
      */
     fun createEnableAdminIntent(context: Context): Intent {
+        val componentName = getDeviceAdminComponent(context)
+        val explanation = context.getString(R.string.device_admin_explanation)
+        Log.d("LockNestDeviceAdmin", "createEnableAdminIntent: ComponentName=$componentName, explanation=$explanation")
         val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, getDeviceAdminComponent(context))
-            putExtra(
-                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                context.getString(R.string.device_admin_explanation)
-            )
+            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, componentName)
+            putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, explanation)
         }
-        if (context !is Activity) {
+        val activity = findActivity(context)
+        if (activity == null) {
+            Log.d("LockNestDeviceAdmin", "createEnableAdminIntent: context is not Activity, adding FLAG_ACTIVITY_NEW_TASK")
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } else {
+            Log.d("LockNestDeviceAdmin", "createEnableAdminIntent: context is Activity (${activity::class.java.simpleName}), omitting FLAG_ACTIVITY_NEW_TASK for result launcher")
         }
         return intent
+    }
+
+    private fun findActivity(context: Context): Activity? {
+        var current = context
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            current = current.baseContext
+        }
+        return null
     }
 }

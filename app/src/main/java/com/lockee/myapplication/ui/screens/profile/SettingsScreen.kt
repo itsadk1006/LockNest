@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,6 +45,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.lockee.myapplication.AppListActivity
 import com.lockee.myapplication.AppListScreen
 import com.lockee.myapplication.LockStateManager
+import com.lockee.myapplication.ProtectionState
 import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.PinManager
 import com.lockee.myapplication.security.ProfileManager
@@ -90,8 +92,11 @@ fun SettingsScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                LockStateManager.isAwaitingExternalAuth = false
+                ProtectionState.isDeviceAdminActivationInProgress = false
                 isDeviceAdminActive = DeviceAdminManager.isDeviceAdminActive(context)
                 blockedApps = LockStateManager.getBlockedApps(context)
+                Log.d("LockNestDeviceAdmin", "SettingsScreen onResume: isDeviceAdminActive=$isDeviceAdminActive")
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -100,9 +105,12 @@ fun SettingsScreen(
 
     val deviceAdminLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) {
+    ) { result ->
+        Log.d("LockNestDeviceAdmin", "SettingsScreen: Device Admin result received: resultCode=${result.resultCode}")
         LockStateManager.isAwaitingExternalAuth = false
+        ProtectionState.isDeviceAdminActivationInProgress = false
         val isActive = DeviceAdminManager.isDeviceAdminActive(context)
+        Log.d("LockNestDeviceAdmin", "SettingsScreen: isAdminActive check: isActive=$isActive")
         isDeviceAdminActive = isActive
         if (isActive) {
             Toast.makeText(context, "Anti-Tamper Protection Active", Toast.LENGTH_SHORT).show()
@@ -134,16 +142,34 @@ fun SettingsScreen(
             title = "Master PIN Required",
             subtitle = "Enter your 6-digit Master PIN to activate Device Administrator protection.",
             verifyAndAdvance = { candidatePin ->
-                !RateLimitManager.isLockedOut(context) &&
+                val ok = !RateLimitManager.isLockedOut(context) &&
                     PinManager.verifyPin(context, candidatePin)
+                if (ok) {
+                    Log.d("LockNestDeviceAdmin", "SettingsScreen: Master PIN verified successfully")
+                } else {
+                    Log.w("LockNestDeviceAdmin", "SettingsScreen: Master PIN verification failed")
+                }
+                ok
             },
             onVerified = {
+                Log.d("LockNestDeviceAdmin", "SettingsScreen: Launching Device Administrator activation screen")
                 showPinVerificationForDeviceAdmin = false
                 LockStateManager.isAwaitingExternalAuth = true
-                deviceAdminLauncher.launch(DeviceAdminManager.createEnableAdminIntent(context))
+                ProtectionState.isDeviceAdminActivationInProgress = true
+                try {
+                    deviceAdminLauncher.launch(DeviceAdminManager.createEnableAdminIntent(context))
+                } catch (e: Exception) {
+                    Log.e("LockNestDeviceAdmin", "SettingsScreen: Failed to launch Device Administrator activation", e)
+                    LockStateManager.isAwaitingExternalAuth = false
+                    ProtectionState.isDeviceAdminActivationInProgress = false
+                    Toast.makeText(context, "Failed to launch Device Administrator activation: ${e.localizedMessage ?: "Unknown error"}", Toast.LENGTH_LONG).show()
+                }
             },
             onCancel = {
+                Log.d("LockNestDeviceAdmin", "SettingsScreen: Device Admin PIN prompt cancelled")
                 showPinVerificationForDeviceAdmin = false
+                LockStateManager.isAwaitingExternalAuth = false
+                ProtectionState.isDeviceAdminActivationInProgress = false
                 Toast.makeText(context, "Device Administrator activation cancelled.", Toast.LENGTH_SHORT).show()
             }
         )
@@ -496,7 +522,9 @@ fun SettingsScreen(
                             icon = Icons.Default.AdminPanelSettings,
                             subtitle = if (isDeviceAdminActive) "Active • Uninstall Protection Enabled" else "Inactive • Tap to activate protection",
                             onClick = {
-                                if (!isDeviceAdminActive) {
+                                val currentlyActive = DeviceAdminManager.isDeviceAdminActive(context)
+                                isDeviceAdminActive = currentlyActive
+                                if (!currentlyActive) {
                                     showPinVerificationForDeviceAdmin = true
                                 } else {
                                     Toast.makeText(context, "LockNest Device Administrator is active and protecting against uninstallation.", Toast.LENGTH_LONG).show()
