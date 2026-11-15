@@ -31,6 +31,8 @@ object LockStateManager {
 
     private var lockeeUnlocked = false
 
+    var isAwaitingExternalAuth: Boolean = false
+
     fun setLockeeUnlocked(value: Boolean) {
         lockeeUnlocked = value
     }

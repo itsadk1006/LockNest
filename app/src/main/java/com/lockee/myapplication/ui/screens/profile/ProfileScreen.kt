@@ -4,6 +4,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -32,13 +35,17 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.lockee.myapplication.AppLockService
+import com.lockee.myapplication.LockStateManager
 import com.lockee.myapplication.R
 import com.lockee.myapplication.security.ActivityLogManager
+import com.lockee.myapplication.security.PinManager
 import com.lockee.myapplication.security.ProfileManager
+import com.lockee.myapplication.security.RateLimitManager
 import com.lockee.myapplication.security.admin.DeviceAdminManager
 import com.lockee.myapplication.security.model.ActivityLogEntry
 import com.lockee.myapplication.security.model.Profile
 import com.lockee.myapplication.ui.components.CircularPatternBackground
+import com.lockee.myapplication.ui.components.MasterPinVerificationView
 import com.lockee.myapplication.ui.components.ProfileCard
 import com.lockee.myapplication.ui.components.ProfileSwitchAuthDialog
 import com.lockee.myapplication.ui.theme.LockeeGreen
@@ -68,6 +75,20 @@ fun ProfileScreen() {
     var sortAscending by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var pendingProfileToSwitch by remember { mutableStateOf<Profile?>(null) }
+    var showPinVerificationForDeviceAdmin by remember { mutableStateOf(false) }
+
+    val deviceAdminLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        LockStateManager.isAwaitingExternalAuth = false
+        val isActive = DeviceAdminManager.isDeviceAdminActive(context)
+        isDeviceAdminActive = isActive
+        if (isActive) {
+            Toast.makeText(context, "Anti-Tamper Protection Active", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "Device Administrator activation cancelled.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     fun refreshData() {
         profiles = ProfileManager.getProfiles(context)
@@ -85,6 +106,27 @@ fun ProfileScreen() {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    if (showPinVerificationForDeviceAdmin) {
+        MasterPinVerificationView(
+            title = "Master PIN Required",
+            subtitle = "Enter your 6-digit Master PIN to activate Device Administrator protection.",
+            verifyAndAdvance = { candidatePin ->
+                !RateLimitManager.isLockedOut(context) &&
+                    PinManager.verifyPin(context, candidatePin)
+            },
+            onVerified = {
+                showPinVerificationForDeviceAdmin = false
+                LockStateManager.isAwaitingExternalAuth = true
+                deviceAdminLauncher.launch(DeviceAdminManager.createEnableAdminIntent(context))
+            },
+            onCancel = {
+                showPinVerificationForDeviceAdmin = false
+                Toast.makeText(context, "Device Administrator activation cancelled.", Toast.LENGTH_SHORT).show()
+            }
+        )
+        return
     }
 
     if (showCreateScreen) {
@@ -196,12 +238,15 @@ fun ProfileScreen() {
                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         }
                     }
-                } else if (!isDeviceAdminActive) {
-                    item {
-                        EnableAdminCard {
-                            context.startActivity(DeviceAdminManager.createEnableAdminIntent(context))
+                }
+
+                item {
+                    AntiTamperCard(
+                        isActive = isDeviceAdminActive,
+                        onActivateClick = {
+                            showPinVerificationForDeviceAdmin = true
                         }
-                    }
+                    )
                 }
 
                 activeProfile?.let { currentActive ->

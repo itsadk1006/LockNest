@@ -1,5 +1,6 @@
 package com.lockee.myapplication.security.admin
 
+import android.app.Activity
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
@@ -38,13 +39,16 @@ object DeviceAdminManager {
      * Creates an Intent to prompt the user to activate LockNest as a Device Administrator.
      */
     fun createEnableAdminIntent(context: Context): Intent {
-        return Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, getDeviceAdminComponent(context))
             putExtra(
                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
                 context.getString(R.string.device_admin_explanation)
             )
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        if (context !is Activity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return intent
     }
 }

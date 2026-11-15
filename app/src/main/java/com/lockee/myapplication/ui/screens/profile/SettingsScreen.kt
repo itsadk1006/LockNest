@@ -33,15 +33,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.lockee.myapplication.AppListActivity
+import com.lockee.myapplication.AppListScreen
 import com.lockee.myapplication.LockStateManager
 import com.lockee.myapplication.security.ActivityLogManager
+import com.lockee.myapplication.security.PinManager
 import com.lockee.myapplication.security.ProfileManager
+import com.lockee.myapplication.security.RateLimitManager
 import com.lockee.myapplication.security.model.ActivityLogEntry
 import com.lockee.myapplication.security.model.LockedApp
 import com.lockee.myapplication.security.admin.DeviceAdminManager
@@ -49,6 +55,7 @@ import com.lockee.myapplication.security.recovery.AccountSecurityManager
 import com.lockee.myapplication.security.recovery.BackendConfig
 import com.lockee.myapplication.ui.components.CircularPatternBackground
 import com.lockee.myapplication.ui.components.CustomTextField
+import com.lockee.myapplication.ui.components.MasterPinVerificationView
 import com.lockee.myapplication.ui.screens.about.AboutActivity
 import com.lockee.myapplication.ui.screens.menu.MenuActivity
 import com.lockee.myapplication.ui.screens.profile.SecureRevokePermissionsFlow
@@ -67,13 +74,42 @@ fun SettingsScreen(
     val pm = context.packageManager
 
     var blockedApps by remember { mutableStateOf(LockStateManager.getBlockedApps(context)) }
+    var isDeviceAdminActive by remember { mutableStateOf(DeviceAdminManager.isDeviceAdminActive(context)) }
 
-    // Dialog control states
+    // Dialog & Flow control states
     var showRevokePermissionsFlow by remember { mutableStateOf(false) }
     var showClearDataDialog by remember { mutableStateOf(false) }
     var showUpdateBiometricsFlow by remember { mutableStateOf(false) }
     var showBackendConfigDialog by remember { mutableStateOf(false) }
     var backendUrlInput by remember { mutableStateOf(BackendConfig.getBaseUrl(context)) }
+    var showPinVerificationForEditApps by remember { mutableStateOf(false) }
+    var showAppSelection by remember { mutableStateOf(false) }
+    var showPinVerificationForDeviceAdmin by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isDeviceAdminActive = DeviceAdminManager.isDeviceAdminActive(context)
+                blockedApps = LockStateManager.getBlockedApps(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val deviceAdminLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        LockStateManager.isAwaitingExternalAuth = false
+        val isActive = DeviceAdminManager.isDeviceAdminActive(context)
+        isDeviceAdminActive = isActive
+        if (isActive) {
+            Toast.makeText(context, "Anti-Tamper Protection Active", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "Device Administrator activation cancelled.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     if (showUpdateBiometricsFlow) {
         UpdateBiometricsFlow(
@@ -93,23 +129,95 @@ fun SettingsScreen(
         return
     }
 
-    val appSelectionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val selectedPackages = result.data?.getStringArrayListExtra("extra_selected_apps")
-                ?: return@rememberLauncherForActivityResult
-            val updatedApps = selectedPackages.mapNotNull { pkg ->
-                try {
-                    val appInfo = pm.getApplicationInfo(pkg, 0)
-                    LockedApp(pkg, appInfo.loadLabel(pm).toString())
-                } catch (_: PackageManager.NameNotFoundException) {
-                    null
-                }
+    if (showPinVerificationForDeviceAdmin) {
+        MasterPinVerificationView(
+            title = "Master PIN Required",
+            subtitle = "Enter your 6-digit Master PIN to activate Device Administrator protection.",
+            verifyAndAdvance = { candidatePin ->
+                !RateLimitManager.isLockedOut(context) &&
+                    PinManager.verifyPin(context, candidatePin)
+            },
+            onVerified = {
+                showPinVerificationForDeviceAdmin = false
+                LockStateManager.isAwaitingExternalAuth = true
+                deviceAdminLauncher.launch(DeviceAdminManager.createEnableAdminIntent(context))
+            },
+            onCancel = {
+                showPinVerificationForDeviceAdmin = false
+                Toast.makeText(context, "Device Administrator activation cancelled.", Toast.LENGTH_SHORT).show()
             }
-            LockStateManager.saveBlockedApps(context, updatedApps)
-            blockedApps = updatedApps
+        )
+        return
+    }
+
+    if (showPinVerificationForEditApps) {
+        MasterPinVerificationView(
+            title = "Master PIN Required",
+            subtitle = "Enter your 6-digit Master PIN to edit global blocked apps",
+            verifyAndAdvance = { candidatePin ->
+                !RateLimitManager.isLockedOut(context) &&
+                    PinManager.verifyPin(context, candidatePin)
+            },
+            onVerified = {
+                showPinVerificationForEditApps = false
+                showAppSelection = true
+            },
+            onCancel = {
+                showPinVerificationForEditApps = false
+            }
+        )
+        return
+    }
+
+    if (showAppSelection) {
+        CircularPatternBackground(isDarkTheme = isDarkTheme) {
+            AppListScreen(
+                apps = remember(context) {
+                    AppListActivity.getAvailableInstalledApps(
+                        context = context,
+                        masterBlockedApps = emptySet(),
+                        preselectedPackages = blockedApps.map { it.packageName }.toSet()
+                    )
+                },
+                initialSelection = remember(blockedApps) { blockedApps.map { it.packageName } },
+                onSave = { selectedPackages ->
+                    val updatedApps = selectedPackages.mapNotNull { pkg ->
+                        try {
+                            val appInfo = pm.getApplicationInfo(pkg, 0)
+                            LockedApp(
+                                packageName = pkg,
+                                appName = appInfo.loadLabel(pm).toString()
+                            )
+                        } catch (_: PackageManager.NameNotFoundException) {
+                            null
+                        }
+                    }
+                    val deselectedPackages = blockedApps.map { it.packageName }.toSet() - selectedPackages.toSet()
+                    LockStateManager.saveBlockedApps(context, updatedApps)
+                    if (deselectedPackages.isNotEmpty()) {
+                        LockStateManager.clearSessions(deselectedPackages)
+                    }
+                    blockedApps = updatedApps
+
+                    ActivityLogManager.logEvent(
+                        context,
+                        ActivityLogEntry(
+                            profileName = "Global",
+                            appName = "Updated Global Blocked Apps (${updatedApps.size})",
+                            packageName = context.packageName,
+                            timestamp = System.currentTimeMillis(),
+                            successful = true
+                        )
+                    )
+
+                    showAppSelection = false
+                },
+                onBackPressed = {
+                    showAppSelection = false
+                }
+            )
         }
+        return
     }
 
     val primaryTextColor = MaterialTheme.colorScheme.onBackground
@@ -286,9 +394,7 @@ fun SettingsScreen(
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         modifier = Modifier.clickable {
-                                            val intent = Intent(context, AppListActivity::class.java)
-                                            intent.putExtra("extra_selected_apps", blockedApps.map { it.packageName }.toTypedArray())
-                                            appSelectionLauncher.launch(intent)
+                                            showPinVerificationForEditApps = true
                                         }
                                     ) {
                                         Box(
@@ -385,14 +491,13 @@ fun SettingsScreen(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
-                        val isDeviceAdminActive = remember { DeviceAdminManager.isDeviceAdminActive(context) }
                         SettingsRow(
                             title = "Device Administrator",
                             icon = Icons.Default.AdminPanelSettings,
                             subtitle = if (isDeviceAdminActive) "Active • Uninstall Protection Enabled" else "Inactive • Tap to activate protection",
                             onClick = {
                                 if (!isDeviceAdminActive) {
-                                    context.startActivity(DeviceAdminManager.createEnableAdminIntent(context))
+                                    showPinVerificationForDeviceAdmin = true
                                 } else {
                                     Toast.makeText(context, "LockNest Device Administrator is active and protecting against uninstallation.", Toast.LENGTH_LONG).show()
                                 }

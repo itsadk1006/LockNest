@@ -14,7 +14,7 @@ class LockeeApp : Application() {
     private var startedActivities = 0
     private val handler = Handler(Looper.getMainLooper())
     private val lockRunnable = Runnable {
-        if (startedActivities == 0) {
+        if (startedActivities == 0 && !LockStateManager.isAwaitingExternalAuth) {
             LockStateManager.setLockeeUnlocked(false)
         }
     }
