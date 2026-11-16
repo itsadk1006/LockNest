@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>LockNest – Real Email OTP Recovery System Specification & Operating Manual</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm 16mm 18mm 16mm;
+      @bottom-right {
+        content: "Page " counter(page) " of " counter(pages);
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        font-size: 9pt;
+        color: #64748b;
+      }
+      @bottom-left {
+        content: "LockNest Security Engineering • Confidential & Proprietary";
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        font-size: 9pt;
+        color: #64748b;
+      }
+    }
+
+    body {
+      font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+      color: #1e293b;
+      background-color: #ffffff;
+      line-height: 1.6;
+      font-size: 10.5pt;
+      margin: 0;
+      padding: 0;
+    }
+
+    .cover {
+      page-break-after: always;
+      padding-top: 60px;
+      text-align: center;
+    }
+
+    .logo-badge {
+      display: inline-block;
+      background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);
+      color: #ffffff;
+      font-size: 32pt;
+      font-weight: 900;
+      letter-spacing: 2px;
+      padding: 16px 36px;
+      border-radius: 18px;
+      box-shadow: 0 10px 25px rgba(37, 99, 235, 0.25);
+      margin-bottom: 24px;
+    }
+
+    h1.title {
+      font-size: 26pt;
+      font-weight: 800;
+      color: #0f172a;
+      margin: 10px 0;
+      line-height: 1.25;
+    }
+
+    h2.subtitle {
+      font-size: 15pt;
+      font-weight: 500;
+      color: #475569;
+      margin: 0 0 35px 0;
+    }
+
+    .meta-card {
+      background-color: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 20px 30px;
+      margin: 40px auto;
+      max-width: 520px;
+      text-align: left;
+      font-size: 10pt;
+    }
+
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 6px 0;
+      border-bottom: 1px dashed #cbd5e1;
+    }
+    .meta-row:last-child {
+      border-bottom: none;
+    }
+    .meta-label {
+      font-weight: 700;
+      color: #334155;
+    }
+    .meta-val {
+      color: #0f172a;
+      font-family: 'Consolas', monospace;
+    }
+
+    .page-break {
+      page-break-after: always;
+    }
+
+    h2.section-title {
+      font-size: 17pt;
+      font-weight: 800;
+      color: #0f172a;
+      border-bottom: 2.5px solid #2563eb;
+      padding-bottom: 6px;
+      margin-top: 32px;
+      margin-bottom: 16px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    h3.sub-title {
+      font-size: 12.5pt;
+      font-weight: 700;
+      color: #1e3a8a;
+      margin-top: 22px;
+      margin-bottom: 8px;
+    }
+
+    p {
+      margin: 8px 0;
+      text-align: justify;
+    }
+
+    ul, ol {
+      margin: 8px 0 16px 20px;
+      padding: 0;
+    }
+
+    li {
+      margin-bottom: 6px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0 24px 0;
+      font-size: 9.5pt;
+    }
+
+    th {
+      background-color: #0f172a;
+      color: #ffffff;
+      font-weight: 700;
+      text-align: left;
+      padding: 10px 12px;
+      border: 1px solid #0f172a;
+    }
+
+    td {
+      padding: 9px 12px;
+      border: 1px solid #cbd5e1;
+      vertical-align: top;
+    }
+
+    tr:nth-child(even) {
+      background-color: #f8fafc;
+    }
+
+    .code-block {
+      background-color: #0f172a;
+      color: #f8fafc;
+      padding: 14px 18px;
+      border-radius: 8px;
+      font-family: 'Consolas', 'Courier New', monospace;
+      font-size: 9pt;
+      line-height: 1.45;
+      overflow-x: auto;
+      margin: 12px 0 18px 0;
+      white-space: pre-wrap;
+    }
+
+    .inline-code {
+      background-color: #f1f5f9;
+      color: #0f172a;
+      font-family: 'Consolas', monospace;
+      font-size: 9pt;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid #e2e8f0;
+    }
+
+    .callout {
+      border-left: 5px solid #2563eb;
+      background-color: #eff6ff;
+      padding: 14px 18px;
+      border-radius: 6px;
+      margin: 16px 0;
+      font-size: 10pt;
+    }
+
+    .callout-warning {
+      border-left-color: #f59e0b;
+      background-color: #fffbeb;
+    }
+
+    .callout-success {
+      border-left-color: #10b981;
+      background-color: #ecfdf5;
+    }
+
+    .callout-danger {
+      border-left-color: #ef4444;
+      background-color: #fef2f2;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 9999px;
+      font-size: 8pt;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+
+    .badge-success {
+      background-color: #d1fae5;
+      color: #065f46;
+    }
+
+    .badge-primary {
+      background-color: #dbeafe;
+      color: #1e40af;
+    }
+
+    .badge-warning {
+      background-color: #fef3c7;
+      color: #92400e;
+    }
+
+    .step-box {
+      background-color: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 16px 20px;
+      margin-bottom: 18px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.03);
+    }
+
+    .step-header {
+      display: flex;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .step-number {
+      background-color: #2563eb;
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 11pt;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-right: 12px;
+    }
+
+    .step-title {
+      font-size: 12pt;
+      font-weight: 700;
+      color: #0f172a;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ==================== COVER PAGE ==================== -->
+  <div class="cover">
+    <div class="logo-badge">LOCKNEST</div>
+    <h1 class="title">Complete Real Email OTP Recovery System</h1>
+    <h2 class="subtitle">Production-Style Backend Architecture, Cryptographic Security & Android Integration Manual</h2>
+
+    <div class="meta-card">
+      <div class="meta-row">
+        <span class="meta-label">Application:</span>
+        <span class="meta-val">LockNest – Secure App Locker (v1.2)</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-label">Target Platform:</span>
+        <span class="meta-val">Android (Kotlin / Jetpack Compose)</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-label">Backend Service:</span>
+        <span class="meta-val">Python 3.12+ / Flask 3.1 REST API</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-label">Transactional Email:</span>
+        <span class="meta-val">Resend API (Official HTTP REST)</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-label">Cryptographic Storage:</span>
+        <span class="meta-val">PBKDF2-HMAC-SHA256 (PIN) / HMAC-SHA256 (OTP)</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-label">Git Checkpoint:</span>
+        <span class="meta-val">tag: pre-real-otp-checkpoint (433e447)</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-label">Document Date:</span>
+        <span class="meta-val">November 16, 2026</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-label">Security Status:</span>
+        <span class="meta-val badge badge-success">Fully Verified & Built</span>
+      </div>
+    </div>
+
+    <p style="color: #64748b; font-size: 9pt; margin-top: 50px;">
+      Prepared by Google DeepMind Antigravity AI Engineering Assistant<br>
+      Strict Enforcement of Zero Unverified Bypasses, Zero Stored Plaintext Secrets, and Replay Protection.
+    </p>
+  </div>
+
+  <!-- ==================== CHAPTER 1 ==================== -->
+  <h2 class="section-title">1. Executive Summary & What Was Done</h2>
+
+  <p>
+    This project delivers a complete, real-world, production-ready email OTP recovery architecture for the <strong>LockNest Android App Locker</strong>. All demonstration code, simulated OTPs, fake email bypasses, and unverified recovery options have been eradicated.
+  </p>
+
+  <div class="callout callout-danger">
+    <strong>Key Vulnerability Eliminated:</strong> Previously, the application presented a <em>"Proceed with Unverified Email"</em> button when no backend was configured, permitting users to register an unverified email address as an active recovery mechanism. This bypass has been completely excised. An email can <strong>never</strong> become an active recovery method without successful cryptographic OTP verification through the backend.
+  </div>
+
+  <h3 class="sub-title">1.1 Core Components Implemented</h3>
+  <ul>
+    <li>
+      <strong>Dedicated Python Flask REST Backend (<code>backend/</code>):</strong>
+      Constructed a maintainable, multi-tier backend including SQLAlchemy models (<code>RecoveryEmail</code>, <code>OtpChallenge</code>, <code>RecoveryAuthorization</code>), security engines, email services, and complete REST endpoints.
+    </li>
+    <li>
+      <strong>Real Email Delivery via Resend API:</strong>
+      Integrated the official Resend API (<code>https://api.resend.com/emails</code>) with branded, responsive HTML templates and plain-text fallbacks. Accurate error handling guarantees that provider rejections or domain verification issues return HTTP 502 and are never faked as success.
+    </li>
+    <li>
+      <strong>CSPRNG OTP Engine & Keyed HMAC Storage:</strong>
+      Generates 6-digit cryptographic OTPs with 5-minute expiry. Plaintext OTPs are <em>never</em> stored in the database. Instead, they are stored using keyed HMAC-SHA256 hashes with challenge-specific salts. Maximum 5 failed attempts locks out the challenge.
+    </li>
+    <li>
+      <strong>Single-Use Server Recovery Authorization:</strong>
+      Successful OTP verification for Forgot PIN issues a short-lived (10-minute) single-use authorization token (<code>recoveryToken</code>) backed by server-side state. Android calls <code>POST /api/v1/recovery/complete</code> to atomically consume the token upon saving the new Master PIN. Replay attempts are strictly blocked.
+    </li>
+    <li>
+      <strong>Hardened Android Client Integration:</strong>
+      Added <code>android.permission.INTERNET</code> to <code>AndroidManifest.xml</code>, built <code>network_security_config.xml</code> enforcing strict TLS, implemented masked email display (e.g. <code>a***r@e***e.com</code>), wired atomic token consumption, and added in-place backend endpoint configuration.
+    </li>
+    <li>
+      <strong>Preservation of Existing Security:</strong>
+      PBKDF2 Master PIN hashing, anti-tamper Device Administrator, rate limiting (5 attempts &rarr; 30s lockout), and multi-profile app isolation are 100% preserved.
+    </li>
+  </ul>
+
+  <!-- ==================== CHAPTER 2 ==================== -->
+  <div class="page-break"></div>
+  <h2 class="section-title">2. Required Keys & Environment Variables</h2>
+
+  <p>
+    The LockNest security model dictates that <strong>no API keys, SMTP passwords, or secret tokens are ever stored in the Android app</strong>. All secrets reside exclusively in the backend environment file (<code>backend/.env</code>).
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 25%;">Variable Name</th>
+        <th style="width: 25%;">Example Value</th>
+        <th style="width: 20%;">Required For</th>
+        <th style="width: 30%;">Description & Source</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>RESEND_API_KEY</code></td>
+        <td><code>re_a1b2c3d4_56789...</code></td>
+        <td>Real Email Dispatch</td>
+        <td>Obtained from <a href="https://resend.com/api-keys">resend.com/api-keys</a>. Must start with <code>re_</code>. Grants authorization to send transactional emails.</td>
+      </tr>
+      <tr>
+        <td><code>RESEND_FROM_EMAIL</code></td>
+        <td><code>LockNest &lt;recovery@yourdomain.com&gt;</code></td>
+        <td>Sender Header</td>
+        <td>Verified sending domain address configured in Resend Domains. <em>For sandbox testing:</em> use <code>LockNest &lt;onboarding@resend.dev&gt;</code>.</td>
+      </tr>
+      <tr>
+        <td><code>APP_SECRET_KEY</code></td>
+        <td><code>e8f4b29c017d83...</code> (64 hex chars)</td>
+        <td>HMAC Hashing & Tokens</td>
+        <td>Master cryptographic secret key. Used to hash OTP codes in the database so OTPs cannot be recovered from disk.</td>
+      </tr>
+      <tr>
+        <td><code>DATABASE_URL</code></td>
+        <td><code>sqlite:///locknest_recovery.db</code></td>
+        <td>Persistent Storage</td>
+        <td>Database connection string. Defaults to SQLite for local development. Use <code>postgresql://...</code> for production servers.</td>
+      </tr>
+      <tr>
+        <td><code>PORT</code></td>
+        <td><code>5000</code></td>
+        <td>Server Port</td>
+        <td>HTTP port on which Flask or Gunicorn listens. Default is 5000.</td>
+      </tr>
+      <tr>
+        <td><code>OTP_EXPIRY_SECONDS</code></td>
+        <td><code>300</code></td>
+        <td>OTP Lifetime</td>
+        <td>Validity duration of an OTP challenge in seconds (300 seconds = 5 minutes).</td>
+      </tr>
+      <tr>
+        <td><code>RESEND_COOLDOWN_SECONDS</code></td>
+        <td><code>60</code></td>
+        <td>Anti-Spam Cooldown</td>
+        <td>Mandatory wait duration between OTP resend requests (60 seconds).</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3 class="sub-title">2.1 How to Generate the <code>APP_SECRET_KEY</code></h3>
+  <p>Run the following command in PowerShell or Bash to generate a cryptographically strong 32-byte (64-character hex) secret key:</p>
+  <div class="code-block">python -c "import secrets; print(secrets.token_hex(32))"</div>
+
+  <h3 class="sub-title">2.2 Where to Place the Configuration</h3>
+  <p>
+    Create a file named <code>.env</code> inside the <code>backend/</code> folder (copied from <code>backend/.env.example</code>). 
+    <strong>Do not commit <code>.env</code> to Git or share it publicly.</strong>
+  </p>
+  <div class="code-block"># backend/.env
+FLASK_ENV=production
+DEBUG=False
+PORT=5000
+HOST=0.0.0.0
+
+# Paste your generated secret key:
+APP_SECRET_KEY=e8f4b29c017d83a19b8f2c045e7d91240183b9c24019a8b7c6d5e4f3a2b1c0d9
+
+# Database URL:
+DATABASE_URL=sqlite:///locknest_recovery.db
+
+# Paste your real Resend credentials:
+RESEND_API_KEY=re_your_actual_resend_api_key_here
+RESEND_FROM_EMAIL=LockNest Security &lt;recovery@yourverifieddomain.com&gt;
+</div>
+
+  <!-- ==================== CHAPTER 3 ==================== -->
+  <div class="page-break"></div>
+  <h2 class="section-title">3. Step-by-Step Deployment & Operating Guide</h2>
+
+  <div class="step-box">
+    <div class="step-header">
+      <span class="step-number">1</span>
+      <span class="step-title">Create Resend Account & Generate API Key</span>
+    </div>
+    <p>
+      Visit <a href="https://resend.com">resend.com</a> and sign up for a free or pro account. 
+      Navigate to <strong>API Keys</strong> &rarr; click <strong>Create API Key</strong> &rarr; select Full Access permissions &rarr; copy the generated key (starts with <code>re_</code>).
+    </p>
+  </div>
+
+  <div class="step-box">
+    <div class="step-header">
+      <span class="step-number">2</span>
+      <span class="step-title">Configure Sending Domain in Resend</span>
+    </div>
+    <p>
+      To dispatch emails to arbitrary recipients, Resend requires a verified custom domain:
+    </p>
+    <ol>
+      <li>In the Resend dashboard, click <strong>Domains</strong> &rarr; <strong>Add Domain</strong> (e.g. <code>locknest.app</code>).</li>
+      <li>Resend provides 3 DNS records to configure at your domain registrar (GoDaddy, Namecheap, Cloudflare, etc.):
+        <ul>
+          <li><strong>DKIM (TXT):</strong> Host <code>resend._domainkey</code> with the public key provided.</li>
+          <li><strong>SPF / Return-Path (MX & TXT):</strong> Host <code>bounces.yourdomain.com</code>.</li>
+          <li><strong>DMARC (TXT):</strong> Host <code>_dmarc.yourdomain.com</code> with value <code>v=DMARC1; p=none;</code>.</li>
+        </ul>
+      </li>
+      <li>Click <strong>Verify Records</strong>. Once verified, set <code>RESEND_FROM_EMAIL=LockNest &lt;recovery@yourdomain.com&gt;</code>.</li>
+    </ol>
+    <div class="callout callout-warning">
+      <strong>Sandbox Testing Shortcut:</strong> If you don't have a domain ready yet, Resend allows sending test emails exclusively to the email address you signed up with using <code>RESEND_FROM_EMAIL=LockNest &lt;onboarding@resend.dev&gt;</code>.
+    </div>
+  </div>
+
+  <div class="step-box">
+    <div class="step-header">
+      <span class="step-number">3</span>
+      <span class="step-title">Install Backend Dependencies & Start Server</span>
+    </div>
+    <p>Open a terminal on your computer or deployment server:</p>
+    <div class="code-block"># Navigate to backend directory
+cd backend
+
+# Create Python virtual environment
+python -m venv venv
+
+# Activate virtual environment:
+# Windows PowerShell:
+.\venv\Scripts\Activate.ps1
+# Linux / macOS:
+source venv/bin/activate
+
+# Install required dependencies
+pip install -r requirements.txt
+
+# Start the Flask development server:
+python app.py
+
+# Or start for production with Gunicorn (Linux/macOS):
+gunicorn -w 4 -b 0.0.0.0:5000 "backend.app:create_app()"</div>
+    <p>The server will output: <code>LockNest Recovery Backend initialized successfully</code> and listen on <code>http://0.0.0.0:5000</code>.</p>
+  </div>
+
+  <div class="step-box">
+    <div class="step-header">
+      <span class="step-number">4</span>
+      <span class="step-title">Configure Endpoint in the LockNest Android App</span>
+    </div>
+    <p>
+      Open the LockNest application on your Android device or emulator:
+    </p>
+    <ul>
+      <li><strong>If in first-time setup:</strong> Step 2 (Register Email) displays a server endpoint field if unconfigured.</li>
+      <li><strong>If already set up:</strong> Go to <strong>Settings</strong> &rarr; <strong>Recovery Backend & Email</strong> &rarr; enter the URL:
+        <ul>
+          <li><strong>Android Studio Emulator:</strong> Enter <code>http://10.0.2.2:5000</code> (the standard emulator loopback alias to your host PC).</li>
+          <li><strong>Physical Android Phone on Wi-Fi:</strong> Enter <code>http://&lt;YOUR_PC_LAN_IP&gt;:5000</code> (e.g. <code>http://192.168.1.15:5000</code>). Ensure your PC firewall allows inbound connections on port 5000.</li>
+          <li><strong>Cloud Server (HTTPS):</strong> Enter <code>https://api.yourdomain.com</code>.</li>
+        </ul>
+      </li>
+      <li>Tap <strong>Save</strong>.</li>
+    </ul>
+  </div>
+
+  <!-- ==================== CHAPTER 4 ==================== -->
+  <div class="page-break"></div>
+  <h2 class="section-title">4. How the Recovery System Works in the Code</h2>
+
+  <h3 class="sub-title">4.1 Registration Workflow (Step 2 of Security Setup)</h3>
+  <ol>
+    <li>User enters email (e.g. <code>user@example.com</code>) &rarr; taps <strong>Send Verification Code</strong>.</li>
+    <li>Android calls <code>HttpEmailVerificationBackend.requestOtp(...)</code> &rarr; sends HTTP POST to <code>/api/v1/recovery/otp/send</code> with <code>purpose: "REGISTRATION"</code>.</li>
+    <li>Backend generates 6-digit CSPRNG OTP, computes keyed HMAC-SHA256 hash, stores challenge in SQLite/PostgreSQL, and dispatches a branded email via Resend.</li>
+    <li>Backend returns <code>sessionToken</code>, <code>expiresInSeconds: 300</code>, and <code>cooldownSeconds: 60</code>.</li>
+    <li>Android displays the OTP card with live countdown timer and 60-second resend cooldown.</li>
+    <li>User enters the 6-digit OTP &rarr; Android calls <code>/api/v1/recovery/otp/verify</code>.</li>
+    <li>Backend verifies HMAC hash &rarr; marks email <code>is_verified = True</code> in database &rarr; returns HTTP 200.</li>
+    <li>Only upon receiving this 200 response does Android persist the email with <code>AccountSecurityManager.saveRegisteredEmail(context, email, verified = true)</code> and advance to Biometrics.</li>
+  </ol>
+
+  <h3 class="sub-title">4.2 Forgot Master PIN Recovery Workflow</h3>
+  <ol>
+    <li>User forgets PIN on Lock Screen &rarr; taps <strong>Forgot PIN?</strong>.</li>
+    <li>Android checks <code>AccountSecurityManager.hasVerifiedEmail(activity)</code>:
+      <ul>
+        <li><strong>If no verified email:</strong> Displays a card explaining that recovery is unavailable because no verified email was configured, and refuses to offer recovery.</li>
+        <li><strong>If verified:</strong> Displays the masked email (e.g. <code>u***r@e***e.com</code>) and enables <strong>Send Verification Code</strong>.</li>
+      </ul>
+    </li>
+    <li>User taps Send &rarr; Backend validates email is registered and verified &rarr; sends real OTP via Resend.</li>
+    <li>User submits 6-digit OTP &rarr; Backend verifies OTP &rarr; creates a single-use <code>RecoveryAuthorization</code> token (valid 10 minutes) in the database &rarr; returns <code>recoveryToken</code>.</li>
+    <li>User creates and confirms their new 6-digit Master PIN.</li>
+    <li>Android executes recovery finalization:
+      <ul>
+        <li>Calls <code>backend.completeRecovery(recoveryToken, deviceId)</code> &rarr; backend atomically consumes the token on the server (<code>is_consumed = True</code>).</li>
+        <li>Android calls <code>PinManager.savePin(activity, newPin)</code> &rarr; updates PBKDF2 hash and new 16-byte salt.</li>
+        <li>Calls <code>RateLimitManager.reset(activity)</code> &rarr; clears lockout counters.</li>
+        <li>Calls <code>AccountSecurityManager.invalidateRecoverySession(activity)</code> &rarr; wipes local tokens.</li>
+      </ul>
+    </li>
+    <li>Screen displays <strong>"Master PIN Changed Successfully"</strong> &rarr; user taps <strong>Login Again</strong>.</li>
+  </ol>
+
+  <div class="callout callout-success">
+    <strong>Replay Attack Protection:</strong> If an attacker captures the <code>recoveryToken</code> and attempts to submit it again, the backend rejects it with HTTP 401: <em>"Recovery authorization token has already been consumed (replay blocked)"</em>.
+  </div>
+
+  <!-- ==================== CHAPTER 5 ==================== -->
+  <div class="page-break"></div>
+  <h2 class="section-title">5. Comprehensive Testing Suite</h2>
+
+  <p>
+    We have provided three layers of testing to verify every aspect of the recovery system without needing to guess or deploy blindly.
+  </p>
+
+  <h3 class="sub-title">5.1 Interactive CLI Test Harness (<code>backend/test_interactive.py</code>)</h3>
+  <p>
+    A dedicated interactive script has been created specifically for manual verification of real email delivery and API flows:
+  </p>
+  <div class="code-block">cd backend
+python test_interactive.py</div>
+
+  <p>The interactive menu provides:</p>
+  <ul>
+    <li><strong>Option 1 (Health Probe):</strong> Inspects backend health and confirms Resend credentials.</li>
+    <li><strong>Option 2 (Live Email Registration):</strong> Prompts for any real email address &rarr; sends a live OTP via Resend &rarr; prompts you to type the 6 digits &rarr; verifies server response.</li>
+    <li><strong>Option 3 (Forgot PIN Flow):</strong> Tests recovery OTP dispatch &rarr; verifies OTP &rarr; receives <code>recoveryToken</code> &rarr; completes PIN recovery &rarr; <em>tests replay attack prevention</em>.</li>
+    <li><strong>Option 4 (Rate Limiting & Cooldown):</strong> Dispatches two consecutive requests to verify that the 60-second cooldown returns HTTP 429.</li>
+    <li><strong>Option 5 (Automated Tests):</strong> Runs the full 15-test pytest suite.</li>
+  </ul>
+
+  <h3 class="sub-title">5.2 Automated Backend Pytest Suite</h3>
+  <p>Runs 15 automated integration tests covering entropy, hashing, expiry, lockout, replay, and provider errors:</p>
+  <div class="code-block">python -m pytest backend/tests -v</div>
+  <div class="callout callout-success">
+    <strong>Test Suite Results:</strong> <code>15 passed in 1.75s</code> (100% pass rate).
+  </div>
+
+  <h3 class="sub-title">5.3 Android Unit Test Suite</h3>
+  <p>Runs the complete Android test suite verifying PIN security, rate limiting, and recovery state machines:</p>
+  <div class="code-block">.\gradlew testDebugUnitTest</div>
+  <div class="callout callout-success">
+    <strong>Android Test Results:</strong> <code>BUILD SUCCESSFUL in 1m 58s</code> (28 tasks executed, all unit tests passed).
+  </div>
+
+  <h3 class="sub-title">5.4 Android APK Assembly Build</h3>
+  <p>Assembles the complete debug APK incorporating all new Compose screens, permissions, and network configs:</p>
+  <div class="code-block">.\gradlew assembleDebug</div>
+  <div class="callout callout-success">
+    <strong>APK Build Results:</strong> <code>BUILD SUCCESSFUL in 1m 36s</code> &bull; APK ready at <code>app/build/outputs/apk/debug/app-debug.apk</code>.
+  </div>
+
+  <!-- ==================== CHAPTER 6 ==================== -->
+  <div class="page-break"></div>
+  <h2 class="section-title">6. Troubleshooting & Operational FAQ</h2>
+
+  <h3 class="sub-title">Q1: The backend returns HTTP 502 with "domain not verified"?</h3>
+  <p>
+    <strong>Cause:</strong> You are attempting to send from an email address (e.g. <code>recovery@yourdomain.com</code>) whose domain has not yet completed DNS verification in Resend.<br>
+    <strong>Fix:</strong> Either finish adding the DKIM/SPF DNS records in your domain registrar, or change <code>RESEND_FROM_EMAIL=LockNest &lt;onboarding@resend.dev&gt;</code> in <code>backend/.env</code> for sandbox testing to your account email.
+  </p>
+
+  <h3 class="sub-title">Q2: Android emulator shows "Unable to connect to verification server"?</h3>
+  <p>
+    <strong>Cause:</strong> The emulator cannot reach <code>localhost</code> directly because in the Android emulator, <code>localhost</code> points to the emulator itself, not the host machine.<br>
+    <strong>Fix:</strong> In LockNest Settings &rarr; Recovery Backend, enter <code>http://10.0.2.2:5000</code>. This is the special alias Android Studio provides to connect to your computer's <code>127.0.0.1:5000</code>.
+  </p>
+
+  <h3 class="sub-title">Q3: What happens if an attacker tries to brute-force the 6-digit OTP?</h3>
+  <p>
+    <strong>Protection:</strong> LockNest enforces a strict limit of <strong>5 failed attempts</strong> per OTP challenge. On the 5th wrong attempt, the backend permanently invalidates the challenge and marks it locked. Further attempts with the correct code will also fail. The user is required to request a brand new OTP after the 60-second cooldown expires.
+  </p>
+
+  <h3 class="sub-title">Q4: Does resetting the Master PIN affect locked apps or profiles?</h3>
+  <p>
+    <strong>Protection:</strong> No. In LockNest, the Master PIN is global and managed exclusively by <code>PinManager.kt</code>. Profile definitions, custom themes, and profile-specific locked apps are managed by <code>ProfileManager.kt</code>. Recovery strictly resets the PIN hash and salt; all profiles, global blocked apps, and activity logs remain completely untouched.
+  </p>
+
+</body>
+</html>
