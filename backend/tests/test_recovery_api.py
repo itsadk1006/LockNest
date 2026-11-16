@@ -171,13 +171,111 @@ def test_forgot_pin_recovery_flow_and_atomic_token_consumption(client, mock_emai
     assert complete_res.status_code == 200
     assert complete_res.get_json()["success"] is True
 
-    # 4. Replay Attack Attempt: Submitting same recoveryToken a second time MUST FAIL
+    # 4. Replay Attack Attempt: Submitting same recoveryToken a second time MUST FAIL without matching idempotencyKey
     replay_res = client.post(
         "/api/v1/recovery/complete",
         json={"recoveryToken": recovery_token, "deviceId": "dev-secure-1"},
     )
     assert replay_res.status_code == 401
     assert "already been consumed" in replay_res.get_json()["error"]
+
+
+def test_idempotent_recovery_completion_and_audit(client, mock_email_service):
+    """
+    Tests crash-safe idempotent recovery retry:
+    1. Complete with idempotencyKey -> 200 OK.
+    2. Retry with SAME idempotencyKey & deviceId -> 200 OK (idempotent success).
+    3. Retry with DIFFERENT idempotencyKey -> 401 Replay blocked.
+    4. Retry with SAME idempotencyKey but DIFFERENT deviceId -> 403 Device mismatch.
+    5. Verifies RecoveryAudit records were created.
+    """
+    from backend.models.recovery_audit import RecoveryAudit
+
+    email = "idempotent.user@locknest.app"
+    device_id = "device-pixel-8-unique"
+    idempotency_key = "idemp-key-abc-12345"
+
+    # Setup verified email
+    client.post("/api/v1/recovery/register", json={"email": email, "deviceId": device_id})
+    reg_send = client.post("/api/v1/recovery/otp/send", json={"email": email, "purpose": "REGISTRATION"})
+    reg_otp = mock_email_service.send_recovery_otp.call_args[0][1]
+    client.post(
+        "/api/v1/recovery/otp/verify",
+        json={"email": email, "otp": reg_otp, "sessionToken": reg_send.get_json()["sessionToken"]},
+    )
+    global_rate_limiter.reset_for_email(email)
+
+    # Request recovery OTP
+    rec_send = client.post(
+        "/api/v1/recovery/otp/send",
+        json={"email": email, "purpose": "PIN_RECOVERY", "deviceId": device_id},
+    )
+    rec_session = rec_send.get_json()["sessionToken"]
+    rec_otp = mock_email_service.send_recovery_otp.call_args[0][1]
+
+    # Verify recovery OTP -> token
+    rec_verify = client.post(
+        "/api/v1/recovery/otp/verify",
+        json={"email": email, "otp": rec_otp, "sessionToken": rec_session},
+    )
+    recovery_token = rec_verify.get_json()["recoveryToken"]
+
+    # 1. First completion request with idempotencyKey
+    res1 = client.post(
+        "/api/v1/recovery/complete",
+        json={
+            "recoveryToken": recovery_token,
+            "deviceId": device_id,
+            "idempotencyKey": idempotency_key,
+        },
+    )
+    assert res1.status_code == 200
+    assert res1.get_json()["success"] is True
+
+    # 2. Retrying with SAME idempotencyKey & deviceId (simulating crash recovery) -> 200 OK
+    res2 = client.post(
+        "/api/v1/recovery/complete",
+        json={
+            "recoveryToken": recovery_token,
+            "deviceId": device_id,
+            "idempotencyKey": idempotency_key,
+        },
+    )
+    assert res2.status_code == 200
+    assert "idempotent" in res2.get_json()["message"].lower()
+
+    # 3. Retrying with DIFFERENT idempotencyKey -> 401 Replay blocked
+    res3 = client.post(
+        "/api/v1/recovery/complete",
+        json={
+            "recoveryToken": recovery_token,
+            "deviceId": device_id,
+            "idempotencyKey": "different-key-67890",
+        },
+    )
+    assert res3.status_code == 401
+    assert "already been consumed" in res3.get_json()["error"]
+
+    # 4. Retrying with SAME idempotencyKey but DIFFERENT deviceId -> 403 Device mismatch
+    res4 = client.post(
+        "/api/v1/recovery/complete",
+        json={
+            "recoveryToken": recovery_token,
+            "deviceId": "other-attacker-device",
+            "idempotencyKey": idempotency_key,
+        },
+    )
+    assert res4.status_code == 403
+    assert "Device binding mismatch" in res4.get_json()["error"]
+
+    # 5. Check persistent RecoveryAudit trail
+    audits = db_session.query(RecoveryAudit).filter(RecoveryAudit.email == email).all()
+    event_types = [a.event_type for a in audits]
+    assert "RECOVERY_AUTH_ISSUED" in event_types
+    assert "RECOVERY_COMPLETED" in event_types
+    assert "RECOVERY_IDEMPOTENT_REPLAY" in event_types
+    assert "RECOVERY_REPLAY_BLOCKED" in event_types
+    assert "RECOVERY_REPLAY_DEVICE_MISMATCH" in event_types
 
 
 def test_recovery_token_expiration(client):
@@ -214,3 +312,43 @@ def test_invalid_recovery_token(client):
     )
     assert res.status_code == 401
     assert "Invalid recovery authorization token" in res.get_json()["error"]
+
+
+def test_sqlite_migration_adds_idempotency_key_to_legacy_table(tmp_path):
+    """
+    Verifies that an existing SQLite database with a legacy schema
+    automatically receives the idempotency_key column without dropping data.
+    """
+    import sqlite3
+    from backend.models.base import init_db
+    from sqlalchemy import inspect
+
+    db_file = tmp_path / "legacy_test.db"
+    db_url = f"sqlite:///{db_file}"
+
+    # 1. Create a legacy table without idempotency_key
+    conn = sqlite3.connect(str(db_file))
+    conn.execute(
+        """
+        CREATE TABLE recovery_authorizations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            recovery_token VARCHAR(64) NOT NULL,
+            email VARCHAR(255) NOT NULL,
+            device_id VARCHAR(255),
+            challenge_id INTEGER,
+            is_consumed BOOLEAN NOT NULL DEFAULT 0,
+            consumed_at DATETIME,
+            expires_at DATETIME NOT NULL,
+            created_at DATETIME NOT NULL
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    # 2. Run init_db which executes _migrate_db
+    engine = init_db(db_url)
+    inspector = inspect(engine)
+    columns = [c["name"] for c in inspector.get_columns("recovery_authorizations")]
+    assert "idempotency_key" in columns
+    engine.dispose()

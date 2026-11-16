@@ -252,7 +252,8 @@ class HttpEmailVerificationBackend(
 
     override suspend fun completeRecovery(
         recoveryToken: String,
-        deviceId: String?
+        deviceId: String?,
+        idempotencyKey: String?
     ): BackendResult<Boolean> = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank()) {
             return@withContext BackendResult.Error(
@@ -276,6 +277,9 @@ class HttpEmailVerificationBackend(
                 addProperty("recoveryToken", recoveryToken)
                 if (deviceId != null) {
                     addProperty("deviceId", deviceId)
+                }
+                if (idempotencyKey != null) {
+                    addProperty("idempotencyKey", idempotencyKey)
                 }
             }
 

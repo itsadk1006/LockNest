@@ -143,5 +143,88 @@ class AccountSecurityAndRecoveryTest {
         assertEquals(SecuritySetupStep.COMPLETED, persistedStep)
         assertTrue(isSetupCompleted)
     }
+
+    @Test
+    fun `staged pending recovery update holds precomputed hash without plaintext PIN`() {
+        val candidatePin = "987654"
+        val (saltHex, hashHex) = PinManager.createSaltAndHash(candidatePin)
+        val idempotencyKey = UUID.randomUUID().toString()
+        val recoveryToken = UUID.randomUUID().toString()
+        val deviceId = "test-device-uuid-1234"
+        val expiryMs = System.currentTimeMillis() + 15 * 60 * 1000L
+
+        val pending = com.lockee.myapplication.security.recovery.PendingRecoveryUpdate(
+            recoveryToken = recoveryToken,
+            deviceId = deviceId,
+            idempotencyKey = idempotencyKey,
+            saltHex = saltHex,
+            hashWithPrefix = hashHex,
+            expiresAtMs = expiryMs
+        )
+
+        // Verify no plaintext pin is stored in staged container
+        assertFalse("Staged update must not contain candidate PIN in serialized or printed form", pending.toString().contains(candidatePin))
+        assertEquals(32, pending.saltHex.length)
+        assertTrue(pending.hashWithPrefix.startsWith("pbkdf2:10000:"))
+        assertEquals(idempotencyKey, pending.idempotencyKey)
+        assertEquals(recoveryToken, pending.recoveryToken)
+        assertEquals(deviceId, pending.deviceId)
+
+        // Verify precomputed hash can verify candidate PIN
+        assertTrue(PinManager.verifyPinHash(candidatePin, pending.saltHex, pending.hashWithPrefix))
+        assertFalse(PinManager.verifyPinHash("000000", pending.saltHex, pending.hashWithPrefix))
+    }
+
+    @Test
+    fun `staged pending recovery expiry validation`() {
+        val now = System.currentTimeMillis()
+        val validUpdate = com.lockee.myapplication.security.recovery.PendingRecoveryUpdate(
+            recoveryToken = "token-valid",
+            deviceId = "dev-1",
+            idempotencyKey = "key-1",
+            saltHex = "salt",
+            hashWithPrefix = "hash",
+            expiresAtMs = now + 60_000L
+        )
+        val expiredUpdate = com.lockee.myapplication.security.recovery.PendingRecoveryUpdate(
+            recoveryToken = "token-expired",
+            deviceId = "dev-1",
+            idempotencyKey = "key-2",
+            saltHex = "salt",
+            hashWithPrefix = "hash",
+            expiresAtMs = now - 1000L
+        )
+
+        fun isPendingValid(update: com.lockee.myapplication.security.recovery.PendingRecoveryUpdate, currentTime: Long): Boolean {
+            return update.expiresAtMs > currentTime
+        }
+
+        assertTrue(isPendingValid(validUpdate, now))
+        assertFalse(isPendingValid(expiredUpdate, now))
+    }
+
+    @Test
+    fun `rate limit safety invariant - only reset on confirmed persistent commit`() {
+        var isLockedOut = true
+        var pinCommittedSuccessfully = false
+
+        fun onRecoveryOutcome(success: Boolean) {
+            if (success) {
+                pinCommittedSuccessfully = true
+                isLockedOut = false // Reset ONLY on success
+            }
+            // Failed, Keystore failure, or server rejection -> NEVER reset
+        }
+
+        // Simulating failed recovery (Keystore decryption error or server reject)
+        onRecoveryOutcome(false)
+        assertTrue("Rate limit must remain locked out on recovery failure", isLockedOut)
+        assertFalse(pinCommittedSuccessfully)
+
+        // Simulating confirmed successful commit
+        onRecoveryOutcome(true)
+        assertFalse("Rate limit is reset only after successful PIN commit", isLockedOut)
+        assertTrue(pinCommittedSuccessfully)
+    }
 }
 

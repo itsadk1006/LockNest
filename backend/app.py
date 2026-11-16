@@ -46,6 +46,7 @@ def create_app(config_class=Config) -> Flask:
         otp_expiry_seconds=app.config["OTP_EXPIRY_SECONDS"],
         resend_cooldown_seconds=app.config["RESEND_COOLDOWN_SECONDS"],
         recovery_token_expiry_seconds=app.config["RECOVERY_TOKEN_EXPIRY_SECONDS"],
+        idempotency_window_seconds=app.config.get("IDEMPOTENCY_WINDOW_SECONDS", 900),
         rate_limit_hourly_per_email=app.config["RATE_LIMIT_HOURLY_PER_EMAIL"],
         rate_limit_hourly_per_ip=app.config["RATE_LIMIT_HOURLY_PER_IP"],
     )

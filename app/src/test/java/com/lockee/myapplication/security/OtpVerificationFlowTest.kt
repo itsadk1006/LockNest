@@ -102,7 +102,11 @@ class OtpVerificationFlowTest {
             )
         }
 
-        override suspend fun completeRecovery(recoveryToken: String, deviceId: String?): BackendResult<Boolean> {
+        override suspend fun completeRecovery(
+            recoveryToken: String,
+            deviceId: String?,
+            idempotencyKey: String?
+        ): BackendResult<Boolean> {
             if (recoveryToken.isBlank()) return BackendResult.Error(code = 400, message = "Empty token")
             if (consumedRecoveryTokens.contains(recoveryToken)) {
                 return BackendResult.Error(code = 401, message = "Token already consumed (replay blocked)")

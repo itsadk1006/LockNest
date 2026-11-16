@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from backend.models.recovery_email import RecoveryEmail
 from backend.models.recovery_auth import RecoveryAuthorization
 from backend.models.otp_challenge import OtpChallenge
+from backend.models.recovery_audit import RecoveryAudit
 from backend.security.hashing import generate_secure_token
 from backend.security.validation import normalize_email, is_valid_email
 from backend.security.rate_limiter import global_rate_limiter
@@ -32,7 +33,8 @@ class RecoveryService:
         otp_service: OtpService,
         otp_expiry_seconds: int = 300,
         resend_cooldown_seconds: int = 60,
-        recovery_token_expiry_seconds: int = 600,
+        recovery_token_expiry_seconds: int = 900,
+        idempotency_window_seconds: int = 900,
         rate_limit_hourly_per_email: int = 5,
         rate_limit_hourly_per_ip: int = 20,
     ):
@@ -41,6 +43,7 @@ class RecoveryService:
         self.otp_expiry_seconds = otp_expiry_seconds
         self.resend_cooldown_seconds = resend_cooldown_seconds
         self.recovery_token_expiry_seconds = recovery_token_expiry_seconds
+        self.idempotency_window_seconds = idempotency_window_seconds
         self.rate_limit_hourly_per_email = rate_limit_hourly_per_email
         self.rate_limit_hourly_per_ip = rate_limit_hourly_per_ip
 
@@ -237,6 +240,14 @@ class RecoveryService:
                 created_at=now,
             )
             db.add(auth_record)
+
+            audit = RecoveryAudit(
+                event_type="RECOVERY_AUTH_ISSUED",
+                email=clean_email,
+                device_id=challenge.device_id,
+                details=f"Issued recovery authorization token with expiry {self.recovery_token_expiry_seconds}s",
+            )
+            db.add(audit)
             db.commit()
 
             return True, "OTP verified. Recovery authorization granted.", {
@@ -253,10 +264,13 @@ class RecoveryService:
         db: Session,
         recovery_token: str,
         device_id: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+        client_ip: Optional[str] = None,
     ) -> Tuple[bool, str, int]:
         """
         Atomically validates and consumes the single-use recovery authorization token.
-        Rejects expired, invalid, or replayed tokens.
+        Supports safe retry idempotency within the expiry window if idempotency_key and device_id match.
+        Rejects expired, invalid, or unauthorized replayed tokens.
         """
         token = (recovery_token or "").strip()
         if not token:
@@ -269,24 +283,113 @@ class RecoveryService:
         )
 
         if not auth_record:
+            audit = RecoveryAudit(
+                event_type="RECOVERY_FAILED_INVALID_TOKEN",
+                email="unknown",
+                device_id=device_id,
+                client_ip=client_ip,
+                details="Attempted recovery with non-existent token",
+            )
+            db.add(audit)
+            db.commit()
             return False, "Invalid recovery authorization token.", 401
 
+        now = datetime.now(timezone.utc)
+
+        # Handle already consumed tokens (Idempotent retries vs Replay attacks)
         if auth_record.is_consumed:
+            # Check for valid idempotent retry
+            if (
+                idempotency_key
+                and auth_record.idempotency_key
+                and auth_record.idempotency_key == idempotency_key
+            ):
+                # Verify device association matches
+                if auth_record.device_id and device_id and auth_record.device_id != device_id:
+                    audit = RecoveryAudit(
+                        event_type="RECOVERY_REPLAY_DEVICE_MISMATCH",
+                        email=auth_record.email,
+                        device_id=device_id,
+                        client_ip=client_ip,
+                        details="Idempotency key matched but device ID mismatched",
+                    )
+                    db.add(audit)
+                    db.commit()
+                    return False, "Device binding mismatch during recovery finalization.", 403
+
+                # Verify idempotency window has not elapsed
+                consumed_time = (
+                    auth_record.consumed_at
+                    if (auth_record.consumed_at and auth_record.consumed_at.tzinfo)
+                    else (auth_record.consumed_at.replace(tzinfo=timezone.utc) if auth_record.consumed_at else now)
+                )
+                if (now - consumed_time).total_seconds() <= self.idempotency_window_seconds:
+                    audit = RecoveryAudit(
+                        event_type="RECOVERY_IDEMPOTENT_REPLAY",
+                        email=auth_record.email,
+                        device_id=device_id or auth_record.device_id,
+                        client_ip=client_ip,
+                        details=f"Safe idempotent retry acknowledged for key {idempotency_key}",
+                    )
+                    db.add(audit)
+                    db.commit()
+                    return True, "Recovery authorization already consumed (idempotent success).", 200
+                else:
+                    return False, "Idempotency window expired for this recovery authorization.", 401
+
+            # Block unauthorized replay attempt
+            audit = RecoveryAudit(
+                event_type="RECOVERY_REPLAY_BLOCKED",
+                email=auth_record.email,
+                device_id=device_id or auth_record.device_id,
+                client_ip=client_ip,
+                details="Replay attempt blocked on already consumed recovery authorization",
+            )
+            db.add(audit)
+            db.commit()
             return False, "Recovery authorization token has already been consumed (replay blocked).", 401
 
         if auth_record.is_expired():
             auth_record.is_consumed = True
+            audit = RecoveryAudit(
+                event_type="RECOVERY_EXPIRED",
+                email=auth_record.email,
+                device_id=device_id or auth_record.device_id,
+                client_ip=client_ip,
+                details="Recovery token expired before consumption",
+            )
+            db.add(audit)
             db.commit()
             return False, "Recovery authorization token has expired.", 401
 
         # Device binding check if present
         if auth_record.device_id and device_id:
             if auth_record.device_id != device_id:
+                audit = RecoveryAudit(
+                    event_type="RECOVERY_DEVICE_MISMATCH",
+                    email=auth_record.email,
+                    device_id=device_id,
+                    client_ip=client_ip,
+                    details=f"Device binding mismatch (expected: {auth_record.device_id}, got: {device_id})",
+                )
+                db.add(audit)
+                db.commit()
                 return False, "Device binding mismatch during recovery finalization.", 403
 
         # Atomically consume authorization token
         auth_record.is_consumed = True
-        auth_record.consumed_at = datetime.now(timezone.utc)
+        auth_record.consumed_at = now
+        if idempotency_key:
+            auth_record.idempotency_key = idempotency_key
+
+        audit = RecoveryAudit(
+            event_type="RECOVERY_COMPLETED",
+            email=auth_record.email,
+            device_id=device_id or auth_record.device_id,
+            client_ip=client_ip,
+            details=f"Recovery consumed successfully. IdempotencyKey: {idempotency_key or 'none'}",
+        )
+        db.add(audit)
         db.commit()
 
         return True, "Recovery authorization successfully consumed.", 200

@@ -136,22 +136,14 @@ fun ResetPinScreen(
     var biometricSummary by remember { mutableStateOf(BiometricAuthManager.inspectAvailability(activity)) }
     var isBiometricPromptBusy by remember { mutableStateOf(false) }
     var biometricFeedbackMessage by remember { mutableStateOf<String?>(null) }
+    var isFinalizingRecovery by remember { mutableStateOf(false) }
+    var recoveryFinalizeError by remember { mutableStateOf<String?>(null) }
 
     // Normal Change PIN lockout states
     var lockoutRemainingMs by remember { mutableStateOf(RateLimitManager.getRemainingLockoutTime(activity)) }
     val isLockedOut = lockoutRemainingMs > 0L
 
     val finishFlow: (Boolean) -> Unit = { recovered ->
-        if (fromLockScreen) {
-            val returnIntent = Intent(activity, LockScreenActivity::class.java).apply {
-                if (lockedAppPackage != null) {
-                    putExtra("LOCKED_APP_PACKAGE", lockedAppPackage)
-                }
-                putExtra("PIN_RECOVERED", recovered)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            }
-            activity.startActivity(returnIntent)
-        }
         activity.setResult(if (recovered) Activity.RESULT_OK else Activity.RESULT_CANCELED)
         activity.finish()
     }
@@ -280,39 +272,105 @@ fun ResetPinScreen(
         }
     }
 
+    // Resume interrupted staged recovery if available
+    LaunchedEffect(Unit) {
+        if (isRecoveryFlow) {
+            val pending = AccountSecurityManager.getPendingRecoveryUpdate(activity)
+            if (pending != null) {
+                recoveryToken = pending.recoveryToken
+                recoveryStep = RecoveryStep.BIOMETRIC_VERIFY
+                recoveryFinalizeError = "An interrupted recovery session was detected. Tap to finalize your PIN."
+            }
+        }
+    }
+
     // Finalize PIN update and state persistence
     val finalizePinUpdate: (Boolean) -> Unit = { biometricUsed ->
-        val token = recoveryToken
-        val deviceId = AccountSecurityManager.getOrCreateDeviceId(activity)
-        if (isRecoveryFlow && token != null) {
-            // Atomically consume recovery authorization token on the backend
-            coroutineScope.launch {
-                val backend = LockNestBackendProvider.getBackend(activity)
-                backend.completeRecovery(token, deviceId)
-            }
-            AccountSecurityManager.consumeRecoveryToken(activity, token)
-        }
-        // Save new Master PIN securely using PBKDF2
-        PinManager.savePin(activity, candidateNewPin)
-        // Reset brute-force lockout counters
-        RateLimitManager.reset(activity)
-        // Invalidate recovery session
-        AccountSecurityManager.invalidateRecoverySession(activity)
-        // Log event without recording secrets
-        ActivityLogManager.logEvent(
-            activity,
-            ActivityLogEntry(
-                profileName = null,
-                appName = if (isRecoveryFlow) "Master PIN Recovered" else "Master PIN Updated",
-                packageName = activity.packageName,
-                timestamp = System.currentTimeMillis(),
-                successful = true
-            )
-        )
-        // Advance to Screen 4
         if (isRecoveryFlow) {
-            recoveryStep = RecoveryStep.PIN_CHANGED_SUCCESS
+            val pending = AccountSecurityManager.getPendingRecoveryUpdate(activity)
+            val token = recoveryToken ?: pending?.recoveryToken
+            if (token.isNullOrBlank()) {
+                pinErrorMessage = "Recovery authorization token missing or invalid. Please restart recovery."
+                recoveryStep = RecoveryStep.EMAIL_VERIFICATION
+            } else if (pending == null && candidateNewPin.length != 6) {
+                pinErrorMessage = "Invalid new PIN. Please enter a 6-digit PIN."
+                recoveryStep = RecoveryStep.ENTER_NEW_PIN
+            } else {
+                isFinalizingRecovery = true
+                recoveryFinalizeError = null
+                coroutineScope.launch {
+                    val deviceId = AccountSecurityManager.getOrCreateDeviceId(activity)
+                    val idempotencyKey = pending?.idempotencyKey ?: java.util.UUID.randomUUID().toString()
+
+                    if (pending == null) {
+                        val (saltHex, hashHex) = PinManager.createSaltAndHash(candidateNewPin)
+                        val staged = AccountSecurityManager.stagePendingRecoveryUpdate(
+                            context = activity,
+                            recoveryToken = token,
+                            deviceId = deviceId,
+                            idempotencyKey = idempotencyKey,
+                            saltHex = saltHex,
+                            hashWithPrefix = hashHex
+                        )
+                        if (!staged) {
+                            isFinalizingRecovery = false
+                            recoveryFinalizeError = "Secure Keystore encryption failed. Unable to stage recovery."
+                            return@launch
+                        }
+                    }
+
+                    val backend = LockNestBackendProvider.getBackend(activity)
+                    when (val result = backend.completeRecovery(token, deviceId, idempotencyKey)) {
+                        is BackendResult.Success -> {
+                            val committed = AccountSecurityManager.commitPendingRecoveryUpdate(activity)
+                            isFinalizingRecovery = false
+                            if (committed) {
+                                candidateNewPin = ""
+                                enteredPinDigits = ""
+                                ActivityLogManager.logEvent(
+                                    activity,
+                                    ActivityLogEntry(
+                                        profileName = null,
+                                        appName = "Master PIN Recovered",
+                                        packageName = activity.packageName,
+                                        timestamp = System.currentTimeMillis(),
+                                        successful = true
+                                    )
+                                )
+                                recoveryStep = RecoveryStep.PIN_CHANGED_SUCCESS
+                            } else {
+                                recoveryFinalizeError = "Failed to commit recovered PIN locally. Please re-enter your new PIN."
+                            }
+                        }
+                        is BackendResult.Error -> {
+                            isFinalizingRecovery = false
+                            if (result.isNetworkError) {
+                                recoveryFinalizeError = "Network error: ${result.message}. Your pending update is securely staged. Tap to retry."
+                            } else {
+                                AccountSecurityManager.clearPendingRecoveryUpdate(activity)
+                                AccountSecurityManager.invalidateRecoverySession(activity)
+                                recoveryFinalizeError = "Recovery authorization failed: ${result.message}. Please restart recovery."
+                            }
+                        }
+                    }
+                }
+            }
         } else {
+            // Normal Change PIN workflow (user authenticated with current PIN)
+            PinManager.savePin(activity, candidateNewPin)
+            RateLimitManager.reset(activity)
+            candidateNewPin = ""
+            enteredPinDigits = ""
+            ActivityLogManager.logEvent(
+                activity,
+                ActivityLogEntry(
+                    profileName = null,
+                    appName = "Master PIN Updated",
+                    packageName = activity.packageName,
+                    timestamp = System.currentTimeMillis(),
+                    successful = true
+                )
+            )
             changeStep = ChangePinStep.PIN_CHANGED_SUCCESS
         }
     }
@@ -939,13 +997,32 @@ fun ResetPinScreen(
                             }
                         }
 
+                        if (recoveryFinalizeError != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = LockeeRed.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, LockeeRed.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = recoveryFinalizeError ?: "",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+
                         Spacer(modifier = Modifier.weight(1f))
 
                         if (isBiometricEnabled && isBiometricAvailable) {
                             CustomButton(
-                                text = if (isBiometricPromptBusy) "Waiting for Sensor..." else "Verify Biometrics",
+                                text = if (isFinalizingRecovery) "Finalizing Recovery..." else if (isBiometricPromptBusy) "Waiting for Sensor..." else "Verify Biometrics",
                                 onClick = launchBiometricVerification,
-                                enabled = !isBiometricPromptBusy,
+                                enabled = !isBiometricPromptBusy && !isFinalizingRecovery,
+                                isLoading = isFinalizingRecovery,
                                 leadingIcon = Icons.Default.Fingerprint,
                                 containerColor = LockeePrimaryBlue,
                                 contentColor = Color.White
@@ -954,14 +1031,17 @@ fun ResetPinScreen(
                             CustomOutlinedButton(
                                 text = "Skip Biometrics & Complete Recovery",
                                 onClick = { finalizePinUpdate(false) },
+                                enabled = !isBiometricPromptBusy && !isFinalizingRecovery,
                                 borderColor = LockeeDarkBorder,
                                 contentColor = Color.White
                             )
                         } else {
                             // Secure recovery alternative based on successful email OTP verification
                             CustomButton(
-                                text = "Complete PIN Recovery",
+                                text = if (isFinalizingRecovery) "Finalizing Recovery..." else "Complete PIN Recovery",
                                 onClick = { finalizePinUpdate(false) },
+                                enabled = !isFinalizingRecovery,
+                                isLoading = isFinalizingRecovery,
                                 leadingIcon = Icons.Default.CheckCircle,
                                 containerColor = LockeeGreen,
                                 contentColor = Color.White

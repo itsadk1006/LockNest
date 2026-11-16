@@ -48,6 +48,19 @@ object PinManager {
     }
 
     /**
+     * Saves a precomputed PBKDF2 salt and hash directly using the canonical LockNest preference storage.
+     * Used by the crash-safe recovery finalization protocol to prevent storing or transmitting plaintext PINs.
+     */
+    fun savePrecomputedPin(context: Context, saltHex: String, hashWithPrefix: String): Boolean {
+        if (saltHex.isBlank() || hashWithPrefix.isBlank()) return false
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.edit()
+            .putString(PIN_KEY, hashWithPrefix)
+            .putString(SALT_KEY, saltHex)
+            .commit()
+    }
+
+    /**
      * Verifies the entered PIN against stored credentials.
      * If the stored hash is a legacy SHA-256 hash, automatically upgrades storage to PBKDF2 upon successful verification.
      */

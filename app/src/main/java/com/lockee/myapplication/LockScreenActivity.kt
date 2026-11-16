@@ -245,11 +245,6 @@ class LockScreenActivity : FragmentActivity() {
     private fun handleIntent(intent: Intent?) {
         val pkg = intent?.getStringExtra("LOCKED_APP_PACKAGE")
         currentLockedPackage.value = pkg
-        if (intent?.getBooleanExtra("PIN_RECOVERED", false) == true) {
-            intent.removeExtra("PIN_RECOVERED")
-            pinRecoverySignal.value += 1
-            Toast.makeText(this, "Master PIN updated. Please enter your new PIN to unlock.", Toast.LENGTH_LONG).show()
-        }
     }
 
     private fun bringAppToFront(packageName: String) {

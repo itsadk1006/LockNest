@@ -105,12 +105,14 @@ def verify_otp():
 def complete_recovery():
     """
     6. Complete Master PIN recovery.
-    Payload: { "recoveryToken": "...", "deviceId": "..." }
+    Payload: { "recoveryToken": "...", "deviceId": "...", "idempotencyKey": "..." }
     Atomically consumes the single-use recovery token.
     """
     data = request.get_json(silent=True) or {}
     recovery_token = data.get("recoveryToken") or data.get("recovery_token")
     device_id = data.get("deviceId") or data.get("device_id")
+    idempotency_key = data.get("idempotencyKey") or data.get("idempotency_key")
+    client_ip = request.remote_addr
 
     if not recovery_token:
         return jsonify({"success": False, "error": "recoveryToken is required."}), 400
@@ -119,7 +121,11 @@ def complete_recovery():
     db = get_db()
 
     success, msg, status_code = recovery_service.complete_recovery(
-        db, recovery_token, device_id=device_id
+        db,
+        recovery_token,
+        device_id=device_id,
+        idempotency_key=idempotency_key,
+        client_ip=client_ip,
     )
 
     if not success:

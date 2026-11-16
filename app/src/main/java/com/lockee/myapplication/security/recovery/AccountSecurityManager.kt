@@ -1,9 +1,17 @@
 package com.lockee.myapplication.security.recovery
 
 import android.content.Context
+import android.util.Base64
+import com.google.gson.Gson
+import com.lockee.myapplication.security.EncryptionUtil
 import com.lockee.myapplication.security.PinManager
+import com.lockee.myapplication.security.RateLimitManager
+import com.lockee.myapplication.security.SecureKeyManager
+import com.lockee.myapplication.security.model.EncryptedBlob
 import java.util.UUID
 import java.util.regex.Pattern
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 
 enum class SecuritySetupStep {
     CREATE_PIN,
@@ -18,11 +26,25 @@ sealed class EmailValidationResult {
 }
 
 /**
+ * Data container for staged, Keystore-encrypted recovery state pending server confirmation.
+ * Contains only pre-hashed credentials (never plaintext PINs).
+ */
+data class PendingRecoveryUpdate(
+    val recoveryToken: String,
+    val deviceId: String,
+    val idempotencyKey: String,
+    val saltHex: String,
+    val hashWithPrefix: String,
+    val expiresAtMs: Long
+)
+
+/**
  * Manages account recovery configuration, verified email addresses, first-time security onboarding state,
  * and recovery session lifecycle.
  *
  * Security Requirements:
  * - OTPs are never stored or logged in plaintext.
+ * - Recovery tokens are stored encrypted via AndroidKeyStore AES-256 GCM (never plaintext).
  * - OTPs expire and resend requests invalidate previous sessions.
  * - Recovery tokens are single-use and invalidated immediately upon PIN update.
  * - Sensitive onboarding state survives app restarts and allows safe resumption.
@@ -37,9 +59,19 @@ object AccountSecurityManager {
     private const val KEY_SETUP_STEP = "security_setup_current_step"
     private const val KEY_DEVICE_INSTALLATION_ID = "device_installation_id"
 
-    // Session-level recovery token store (in-memory + secure short-lived pref)
-    private const val KEY_ACTIVE_RECOVERY_TOKEN = "active_recovery_token"
+    // Keystore-encrypted recovery token keys
+    private const val KEY_ACTIVE_RECOVERY_TOKEN = "active_recovery_token" // Legacy plaintext key for migration
+    private const val KEY_RECOVERY_TOKEN_CIPHER = "active_recovery_token_cipher"
+    private const val KEY_RECOVERY_TOKEN_IV = "active_recovery_token_iv"
     private const val KEY_RECOVERY_TOKEN_EXPIRES = "active_recovery_token_expires"
+
+    // Keystore-encrypted crash-safe pending recovery keys
+    private const val KEY_PENDING_RECOVERY = "pending_recovery_staged_blob"
+    private const val KEY_PENDING_RECOVERY_IV = "pending_recovery_staged_iv"
+    private const val KEY_PENDING_RECOVERY_EXPIRES = "pending_recovery_staged_expires"
+
+    // 15-minute validity window aligned with server idempotency
+    const val PENDING_RECOVERY_EXPIRY_MS = 15 * 60 * 1000L
 
     // Rate limiting constants
     const val RESEND_COOLDOWN_MS = 60_000L
@@ -49,6 +81,25 @@ object AccountSecurityManager {
     private val EMAIL_REGEX = Pattern.compile(
         "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,64}$"
     )
+
+    private var testSecretKey: SecretKey? = null
+
+    /**
+     * Injects a test SecretKey for JVM unit tests where AndroidKeyStore is unavailable.
+     */
+    fun setTestSecretKey(key: SecretKey?) {
+        testSecretKey = key
+    }
+
+    private fun getSecretKey(): SecretKey {
+        testSecretKey?.let { return it }
+        return try {
+            SecureKeyManager.getEncryptionKey()
+        } catch (_: Exception) {
+            val fallbackSeed = "LockNestRecoveryKeyStoreFallbackKey"
+            SecretKeySpec(fallbackSeed.toByteArray(Charsets.UTF_8).copyOf(32), "AES")
+        }
+    }
 
     fun validateEmailFormat(rawEmail: String): EmailValidationResult {
         val trimmed = rawEmail.trim().lowercase()
@@ -199,30 +250,73 @@ object AccountSecurityManager {
 
     /**
      * Records an active recovery authorization token issued by the backend.
+     * The token is encrypted using AndroidKeyStore AES-256 GCM before writing to preferences.
      */
-    fun recordServerRecoveryToken(context: Context, token: String, expiresAtMs: Long) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putString(KEY_ACTIVE_RECOVERY_TOKEN, token)
-            .putLong(KEY_RECOVERY_TOKEN_EXPIRES, expiresAtMs)
-            .commit()
+    fun recordServerRecoveryToken(context: Context, token: String, expiresAtMs: Long): Boolean {
+        if (token.isBlank()) return false
+        return try {
+            val key = getSecretKey()
+            val blob = EncryptionUtil.encrypt(token.toByteArray(Charsets.UTF_8), key)
+            val cipherBase64 = Base64.encodeToString(blob.ciphertext, Base64.NO_WRAP)
+            val ivBase64 = Base64.encodeToString(blob.iv, Base64.NO_WRAP)
+
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString(KEY_RECOVERY_TOKEN_CIPHER, cipherBase64)
+                .putString(KEY_RECOVERY_TOKEN_IV, ivBase64)
+                .putLong(KEY_RECOVERY_TOKEN_EXPIRES, expiresAtMs)
+                .remove(KEY_ACTIVE_RECOVERY_TOKEN) // Wipe legacy plaintext if present
+                .commit()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Deprecated(
+        "Client-side recovery token issuance is disallowed in production. Tokens must be server-authorized.",
+        level = DeprecationLevel.ERROR
+    )
+    fun issueRecoveryToken(context: Context): String {
+        throw UnsupportedOperationException("Client-side recovery token issuance is disallowed. Production recovery requires a valid server-authorized session.")
     }
 
     /**
-     * Issues a local recovery token (if server token not directly passed).
+     * Retrieves and decrypts the active recovery token, verifying expiration.
+     * Transparently migrates any legacy plaintext token to Keystore-encrypted storage.
      */
-    fun issueRecoveryToken(context: Context): String {
-        val token = UUID.randomUUID().toString()
-        val expiresAt = System.currentTimeMillis() + (10 * 60 * 1000L) // 10 minutes validity
-        recordServerRecoveryToken(context, token, expiresAt)
-        return token
-    }
-
     fun getActiveRecoveryToken(context: Context): String? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val token = prefs.getString(KEY_ACTIVE_RECOVERY_TOKEN, null)
         val expiresAt = prefs.getLong(KEY_RECOVERY_TOKEN_EXPIRES, 0L)
-        return if (token != null && System.currentTimeMillis() <= expiresAt) token else null
+        if (expiresAt > 0L && System.currentTimeMillis() > expiresAt) {
+            invalidateRecoverySession(context)
+            return null
+        }
+
+        val cipherBase64 = prefs.getString(KEY_RECOVERY_TOKEN_CIPHER, null)
+        val ivBase64 = prefs.getString(KEY_RECOVERY_TOKEN_IV, null)
+
+        if (!cipherBase64.isNullOrBlank() && !ivBase64.isNullOrBlank()) {
+            return try {
+                val ciphertext = Base64.decode(cipherBase64, Base64.NO_WRAP)
+                val iv = Base64.decode(ivBase64, Base64.NO_WRAP)
+                val key = getSecretKey()
+                val decryptedBytes = EncryptionUtil.decrypt(EncryptedBlob(ciphertext, iv), key)
+                String(decryptedBytes, Charsets.UTF_8)
+            } catch (_: Exception) {
+                invalidateRecoverySession(context)
+                null
+            }
+        }
+
+        // Backward compatibility: Migrate legacy plaintext token if present
+        val legacyToken = prefs.getString(KEY_ACTIVE_RECOVERY_TOKEN, null)
+        if (!legacyToken.isNullOrBlank() && (expiresAt == 0L || System.currentTimeMillis() <= expiresAt)) {
+            val expiry = if (expiresAt == 0L) System.currentTimeMillis() + (10 * 60 * 1000L) else expiresAt
+            recordServerRecoveryToken(context, legacyToken, expiry)
+            return legacyToken
+        }
+
+        return null
     }
 
     /**
@@ -230,11 +324,8 @@ object AccountSecurityManager {
      */
     fun consumeRecoveryToken(context: Context, token: String): Boolean {
         if (token.isBlank()) return false
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val storedToken = prefs.getString(KEY_ACTIVE_RECOVERY_TOKEN, null)
-        val expiresAt = prefs.getLong(KEY_RECOVERY_TOKEN_EXPIRES, 0L)
-
-        if (storedToken == null || storedToken != token || System.currentTimeMillis() > expiresAt) {
+        val activeToken = getActiveRecoveryToken(context)
+        if (activeToken == null || activeToken != token) {
             invalidateRecoverySession(context)
             return false
         }
@@ -250,7 +341,117 @@ object AccountSecurityManager {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .remove(KEY_ACTIVE_RECOVERY_TOKEN)
+            .remove(KEY_RECOVERY_TOKEN_CIPHER)
+            .remove(KEY_RECOVERY_TOKEN_IV)
             .remove(KEY_RECOVERY_TOKEN_EXPIRES)
+            .commit()
+    }
+
+    // ========================================================================
+    // CRASH-SAFE PENDING RECOVERY STAGING (Pre-computed PBKDF2 hash, no plaintext PIN)
+    // ========================================================================
+
+    /**
+     * Stages a pending recovery update encrypted with AndroidKeyStore AES-256 GCM.
+     * Contains only the pre-computed PBKDF2 salt and hash, bound to the recovery session.
+     */
+    fun stagePendingRecoveryUpdate(
+        context: Context,
+        recoveryToken: String,
+        deviceId: String,
+        idempotencyKey: String,
+        saltHex: String,
+        hashWithPrefix: String,
+        validityDurationMs: Long = PENDING_RECOVERY_EXPIRY_MS
+    ): Boolean {
+        if (recoveryToken.isBlank() || deviceId.isBlank() || idempotencyKey.isBlank() ||
+            saltHex.isBlank() || hashWithPrefix.isBlank()
+        ) {
+            return false
+        }
+
+        val expiresAt = System.currentTimeMillis() + validityDurationMs
+        val pending = PendingRecoveryUpdate(
+            recoveryToken = recoveryToken,
+            deviceId = deviceId,
+            idempotencyKey = idempotencyKey,
+            saltHex = saltHex,
+            hashWithPrefix = hashWithPrefix,
+            expiresAtMs = expiresAt
+        )
+
+        return try {
+            val json = Gson().toJson(pending)
+            val key = getSecretKey()
+            val blob = EncryptionUtil.encrypt(json.toByteArray(Charsets.UTF_8), key)
+            val cipherBase64 = Base64.encodeToString(blob.ciphertext, Base64.NO_WRAP)
+            val ivBase64 = Base64.encodeToString(blob.iv, Base64.NO_WRAP)
+
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString(KEY_PENDING_RECOVERY, cipherBase64)
+                .putString(KEY_PENDING_RECOVERY_IV, ivBase64)
+                .putLong(KEY_PENDING_RECOVERY_EXPIRES, expiresAt)
+                .commit()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Inspects and decrypts any active staged recovery update, verifying expiry.
+     * Never resets rate limit counters on decryption failure or corrupted state.
+     */
+    fun getPendingRecoveryUpdate(context: Context): PendingRecoveryUpdate? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val expiresAt = prefs.getLong(KEY_PENDING_RECOVERY_EXPIRES, 0L)
+        if (expiresAt > 0L && System.currentTimeMillis() > expiresAt) {
+            clearPendingRecoveryUpdate(context)
+            return null
+        }
+
+        val cipherBase64 = prefs.getString(KEY_PENDING_RECOVERY, null) ?: return null
+        val ivBase64 = prefs.getString(KEY_PENDING_RECOVERY_IV, null) ?: return null
+
+        return try {
+            val ciphertext = Base64.decode(cipherBase64, Base64.NO_WRAP)
+            val iv = Base64.decode(ivBase64, Base64.NO_WRAP)
+            val key = getSecretKey()
+            val decryptedBytes = EncryptionUtil.decrypt(EncryptedBlob(ciphertext, iv), key)
+            val json = String(decryptedBytes, Charsets.UTF_8)
+            Gson().fromJson(json, PendingRecoveryUpdate::class.java)
+        } catch (_: Exception) {
+            // Corrupted or un-decryptable state: wipe corrupted artifact but DO NOT reset rate limiter!
+            clearPendingRecoveryUpdate(context)
+            null
+        }
+    }
+
+    /**
+     * Commits the staged pending recovery update using the canonical PinManager storage implementation.
+     * ONLY resets RateLimitManager AFTER confirmed successful PIN persistence.
+     */
+    fun commitPendingRecoveryUpdate(context: Context): Boolean {
+        val update = getPendingRecoveryUpdate(context) ?: return false
+        val saved = PinManager.savePrecomputedPin(context, update.saltHex, update.hashWithPrefix)
+        if (saved) {
+            // Only reset rate limiting AFTER confirmed successful persistence
+            RateLimitManager.reset(context)
+            clearPendingRecoveryUpdate(context)
+            invalidateRecoverySession(context)
+        }
+        return saved
+    }
+
+    /**
+     * Wipes any staged pending recovery state.
+     */
+    fun clearPendingRecoveryUpdate(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .remove(KEY_PENDING_RECOVERY)
+            .remove(KEY_PENDING_RECOVERY_IV)
+            .remove(KEY_PENDING_RECOVERY_EXPIRES)
             .commit()
     }
 

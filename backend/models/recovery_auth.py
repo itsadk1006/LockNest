@@ -25,6 +25,7 @@ class RecoveryAuthorization(Base):
     email = Column(String(255), nullable=False, index=True)
     device_id = Column(String(255), nullable=True, index=True)
     challenge_id = Column(Integer, nullable=True)
+    idempotency_key = Column(String(64), nullable=True, index=True)
 
     is_consumed = Column(Boolean, default=False, nullable=False)
     consumed_at = Column(DateTime, nullable=True)

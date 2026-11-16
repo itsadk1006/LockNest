@@ -41,7 +41,8 @@ class Config:
     OTP_EXPIRY_SECONDS = int(os.getenv("OTP_EXPIRY_SECONDS", 300))  # 5 minutes
     RESEND_COOLDOWN_SECONDS = int(os.getenv("RESEND_COOLDOWN_SECONDS", 60))  # 60s cooldown
     MAX_FAILED_OTP_ATTEMPTS = int(os.getenv("MAX_FAILED_OTP_ATTEMPTS", 5))
-    RECOVERY_TOKEN_EXPIRY_SECONDS = int(os.getenv("RECOVERY_TOKEN_EXPIRY_SECONDS", 600))  # 10 minutes
+    RECOVERY_TOKEN_EXPIRY_SECONDS = int(os.getenv("RECOVERY_TOKEN_EXPIRY_SECONDS", 900))  # 15 minutes
+    IDEMPOTENCY_WINDOW_SECONDS = int(os.getenv("IDEMPOTENCY_WINDOW_SECONDS", 900))  # 15 minutes
 
     # Rate limits per hour
     RATE_LIMIT_HOURLY_PER_EMAIL = int(os.getenv("RATE_LIMIT_HOURLY_PER_EMAIL", 5))

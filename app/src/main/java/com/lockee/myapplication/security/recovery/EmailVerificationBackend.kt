@@ -47,10 +47,12 @@ interface EmailVerificationBackend {
     /**
      * Atomically consumes the single-use recovery authorization token on the backend
      * when the Master PIN reset is finalized on the device.
+     * Supports idempotent retries via [idempotencyKey].
      */
     suspend fun completeRecovery(
         recoveryToken: String,
-        deviceId: String? = null
+        deviceId: String? = null,
+        idempotencyKey: String? = null
     ): BackendResult<Boolean>
 
     /**
