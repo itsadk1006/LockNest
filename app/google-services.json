@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "752974031028",
+    "project_id": "locknest-d24e9",
+    "storage_bucket": "locknest-d24e9.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:752974031028:android:f80c34085467e90dde4fe1",
+        "android_client_info": {
+          "package_name": "com.example.lockee"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCwSzrhSD45zqUbyW8R_-2_UkFfsdT5Xyw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
