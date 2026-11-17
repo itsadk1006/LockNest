@@ -64,11 +64,11 @@ object WorkerRecoveryBackend {
      * Resolves the configured Cloudflare Worker base URL safely.
      */
     fun getBaseUrl(context: Context? = null): String {
-        testBaseUrl?.let { if (it.isNotBlank()) return it.trimEnd('/') }
+        testBaseUrl?.let { return it.trim().trimEnd('/') }
         if (context != null) {
             return BackendConfig.getWorkerBaseUrl(context).trimEnd('/')
         }
-        return ""
+        return BackendConfig.PRODUCTION_WORKER_BASE_URL
     }
 
     /**
@@ -97,6 +97,12 @@ object WorkerRecoveryBackend {
             return@withContext BackendResult.Error(
                 code = 503,
                 message = "Cloudflare Worker recovery endpoint is not configured. Please set the Worker URL in Settings."
+            )
+        }
+        if (!baseUrl.startsWith("https://", ignoreCase = true) && !baseUrl.startsWith("http://10.0.2.2") && !baseUrl.startsWith("http://localhost")) {
+            return@withContext BackendResult.Error(
+                code = 400,
+                message = "Insecure connection rejected. Cloudflare Worker endpoints must use HTTPS."
             )
         }
 
@@ -153,6 +159,12 @@ object WorkerRecoveryBackend {
                 message = "Cloudflare Worker recovery endpoint is not configured. Please set the Worker URL in Settings."
             )
         }
+        if (!baseUrl.startsWith("https://", ignoreCase = true) && !baseUrl.startsWith("http://10.0.2.2") && !baseUrl.startsWith("http://localhost")) {
+            return@withContext BackendResult.Error(
+                code = 400,
+                message = "Insecure connection rejected. Cloudflare Worker endpoints must use HTTPS."
+            )
+        }
 
         val idToken = getFirebaseIdToken(forceRefresh = false)
         if (idToken.isNullOrBlank()) {
@@ -206,6 +218,12 @@ object WorkerRecoveryBackend {
             return@withContext BackendResult.Error(
                 code = 503,
                 message = "Cloudflare Worker recovery endpoint is not configured. Please set the Worker URL in Settings."
+            )
+        }
+        if (!baseUrl.startsWith("https://", ignoreCase = true) && !baseUrl.startsWith("http://10.0.2.2") && !baseUrl.startsWith("http://localhost")) {
+            return@withContext BackendResult.Error(
+                code = 400,
+                message = "Insecure connection rejected. Cloudflare Worker endpoints must use HTTPS."
             )
         }
 
