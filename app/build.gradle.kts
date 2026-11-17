@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     alias(libs.plugins.kotlin.compose)
     kotlin("kapt")
-
+    id("com.google.gms.google-services")
 }
 
 android {
@@ -79,5 +79,11 @@ dependencies {
     // --- Colour Wheel ---
     implementation("com.github.skydoves:colorpicker-compose:1.0.6")
     implementation("androidx.core:core-splashscreen:1.0.1")
+
+    // Firebase Bill of Materials
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+
+     // Firebase Authentication
+    implementation("com.google.firebase:firebase-auth")
 }
 
