@@ -263,32 +263,48 @@ class AccountSecurityAndRecoveryTest {
     }
 
     @Test
-    fun `master pin verification gates access to recovery flow`() {
-        val masterPinHash = "correct-pin-hash"
-        fun verifyPin(candidate: String): Boolean = candidate == "123456"
-        var isLockedOut = false
-        var recoveryLaunched = false
+    fun `forgot pin recovery flow launches directly without requiring existing master pin`() {
+        val forgottenMasterPin = "123456"
+        var recoveryActivityLaunched = false
+        var normalUnlockSucceeded = false
 
-        fun onForgotPinClicked(candidatePin: String) {
-            val verified = !isLockedOut && verifyPin(candidatePin)
-            if (verified) {
-                recoveryLaunched = true
+        // In normal unlock flow: existing Master PIN verification is strictly required
+        fun onNormalUnlockAttempt(candidatePin: String) {
+            if (candidatePin == forgottenMasterPin) {
+                normalUnlockSucceeded = true
             }
         }
 
-        // Test 1: Wrong PIN does not launch recovery
-        onForgotPinClicked("000000")
-        assertFalse("Wrong PIN must not launch recovery", recoveryLaunched)
+        // Attempting normal unlock with unknown/wrong PIN fails
+        onNormalUnlockAttempt("000000")
+        assertFalse("Normal unlock must require valid Master PIN", normalUnlockSucceeded)
 
-        // Test 2: Locked out state prevents recovery even with correct PIN
-        isLockedOut = true
-        onForgotPinClicked("123456")
-        assertFalse("Locked out state must prevent recovery", recoveryLaunched)
+        // In Forgot PIN flow: user does NOT know existing Master PIN
+        // Forgot PIN launches recovery directly without prompting for or requiring old PIN
+        fun onForgotPinClicked() {
+            recoveryActivityLaunched = true
+        }
 
-        // Test 3: Correct PIN when not locked out successfully launches recovery
-        isLockedOut = false
-        onForgotPinClicked("123456")
-        assertTrue("Correct PIN must launch recovery", recoveryLaunched)
+        onForgotPinClicked()
+        assertTrue("Forgot PIN must launch recovery directly without asking for old PIN", recoveryActivityLaunched)
+
+        // Recovery security contract: new PIN cannot be committed without verified OTP token
+        var recoveryGrantToken: String? = null
+        var newPinCommitted = false
+
+        fun commitNewPin(newPin: String) {
+            if (!recoveryGrantToken.isNullOrBlank()) {
+                newPinCommitted = true
+            }
+        }
+
+        commitNewPin("654321")
+        assertFalse("New PIN cannot be set without valid server recovery grant", newPinCommitted)
+
+        // Once OTP verification succeeds, grant is issued and new PIN is committed
+        recoveryGrantToken = "valid-recovery-grant-uuid"
+        commitNewPin("654321")
+        assertTrue("New PIN committed after valid recovery grant verification", newPinCommitted)
     }
 
     @Test

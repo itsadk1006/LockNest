@@ -43,7 +43,6 @@ import com.lockee.myapplication.security.RateLimitManager
 import com.lockee.myapplication.security.model.ActivityLogEntry
 import com.lockee.myapplication.ui.components.AuthGradientContainer
 import com.lockee.myapplication.ui.components.CustomButton
-import com.lockee.myapplication.ui.components.MasterPinVerificationView
 import com.lockee.myapplication.ui.components.PinDots
 import com.lockee.myapplication.ui.components.PinKeypad
 import com.lockee.myapplication.ui.screens.auth.LockoutScreen
@@ -301,7 +300,6 @@ fun LockScreenUI(
 
     val isSelfLock = lockedAppPackage == null || lockedAppPackage == context.packageName
     var adminMode by remember(lockedAppPackage) { mutableStateOf(isSelfLock) }
-    var showPinVerificationForRecovery by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -348,25 +346,6 @@ fun LockScreenUI(
         } catch (e: Exception) {
             ContextCompat.getDrawable(context, R.mipmap.ic_launcher_round)
         }
-    }
-
-    if (showPinVerificationForRecovery) {
-        MasterPinVerificationView(
-            title = "Verify Master PIN",
-            subtitle = "Enter your 6-digit Master PIN to access account recovery",
-            verifyAndAdvance = { candidatePin ->
-                !RateLimitManager.isLockedOut(context) &&
-                    PinManager.verifyPin(context, candidatePin)
-            },
-            onVerified = {
-                showPinVerificationForRecovery = false
-                onForgotPin()
-            },
-            onCancel = {
-                showPinVerificationForRecovery = false
-            }
-        )
-        return
     }
 
     if (adminMode && isLockedOut) {
@@ -504,7 +483,7 @@ fun LockScreenUI(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     if (isPinSet && !isLockedOut) {
-                        TextButton(onClick = { showPinVerificationForRecovery = true }) {
+                        TextButton(onClick = onForgotPin) {
                             Text(
                                 text = "Forgot PIN?",
                                 color = Color.White.copy(alpha = 0.8f),
