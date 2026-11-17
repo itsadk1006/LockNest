@@ -167,6 +167,16 @@ fun ResetPinScreen(
     val isLockedOut = lockoutRemainingMs > 0L
 
     val finishFlow: (Boolean) -> Unit = { recovered ->
+        if (fromLockScreen) {
+            val returnIntent = Intent(activity, LockScreenActivity::class.java).apply {
+                if (lockedAppPackage != null) {
+                    putExtra("LOCKED_APP_PACKAGE", lockedAppPackage)
+                }
+                putExtra("PIN_RECOVERED", recovered)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            activity.startActivity(returnIntent)
+        }
         activity.setResult(if (recovered) Activity.RESULT_OK else Activity.RESULT_CANCELED)
         activity.finish()
     }

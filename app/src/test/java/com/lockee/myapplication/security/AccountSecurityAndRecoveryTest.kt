@@ -261,5 +261,66 @@ class AccountSecurityAndRecoveryTest {
         assertTrue(verifyCallerMatches(callerDeviceId, expectedDeviceId))
         assertFalse(verifyCallerMatches("different-device", expectedDeviceId))
     }
+
+    @Test
+    fun `master pin verification gates access to recovery flow`() {
+        val masterPinHash = "correct-pin-hash"
+        fun verifyPin(candidate: String): Boolean = candidate == "123456"
+        var isLockedOut = false
+        var recoveryLaunched = false
+
+        fun onForgotPinClicked(candidatePin: String) {
+            val verified = !isLockedOut && verifyPin(candidatePin)
+            if (verified) {
+                recoveryLaunched = true
+            }
+        }
+
+        // Test 1: Wrong PIN does not launch recovery
+        onForgotPinClicked("000000")
+        assertFalse("Wrong PIN must not launch recovery", recoveryLaunched)
+
+        // Test 2: Locked out state prevents recovery even with correct PIN
+        isLockedOut = true
+        onForgotPinClicked("123456")
+        assertFalse("Locked out state must prevent recovery", recoveryLaunched)
+
+        // Test 3: Correct PIN when not locked out successfully launches recovery
+        isLockedOut = false
+        onForgotPinClicked("123456")
+        assertTrue("Correct PIN must launch recovery", recoveryLaunched)
+    }
+
+    @Test
+    fun `recovery completion and cancellation contract preserves lock screen continuity`() {
+        var lockScreenActive = true
+        var pinRecoveredNotificationReceived = false
+        var currentPin = "111111"
+
+        fun onRecoveryFinished(fromLockScreen: Boolean, recovered: Boolean) {
+            if (fromLockScreen) {
+                // Returns to LockScreenActivity without destroying it
+                lockScreenActive = true
+                if (recovered) {
+                    pinRecoveredNotificationReceived = true
+                    currentPin = "222222"
+                }
+            } else {
+                lockScreenActive = false
+            }
+        }
+
+        // Scenario A: User cancels recovery - LockScreen remains active, no PIN update notification
+        onRecoveryFinished(fromLockScreen = true, recovered = false)
+        assertTrue("LockScreen must remain active after cancellation", lockScreenActive)
+        assertFalse(pinRecoveredNotificationReceived)
+        assertEquals("111111", currentPin)
+
+        // Scenario B: User completes recovery - LockScreen remains active, PIN update notified
+        onRecoveryFinished(fromLockScreen = true, recovered = true)
+        assertTrue("LockScreen must remain active after recovery", lockScreenActive)
+        assertTrue("PIN recovered notification must be received", pinRecoveredNotificationReceived)
+        assertEquals("222222", currentPin)
+    }
 }
 

@@ -43,6 +43,7 @@ import com.lockee.myapplication.security.RateLimitManager
 import com.lockee.myapplication.security.model.ActivityLogEntry
 import com.lockee.myapplication.ui.components.AuthGradientContainer
 import com.lockee.myapplication.ui.components.CustomButton
+import com.lockee.myapplication.ui.components.MasterPinVerificationView
 import com.lockee.myapplication.ui.components.PinDots
 import com.lockee.myapplication.ui.components.PinKeypad
 import com.lockee.myapplication.ui.screens.auth.LockoutScreen
@@ -58,13 +59,22 @@ class LockScreenActivity : FragmentActivity() {
     private var wasUnlocked = false
     private var loggedOnStop = false
     private var isBiometricPromptActive = false
+    private var lastToastTimestamp = 0L
+
+    private fun notifyPinRecovered() {
+        val now = System.currentTimeMillis()
+        if (now - lastToastTimestamp > 1500L) {
+            lastToastTimestamp = now
+            pinRecoverySignal.value += 1
+            Toast.makeText(this, "Master PIN updated. Please enter your new PIN to unlock.", Toast.LENGTH_LONG).show()
+        }
+    }
 
     private val recoveryLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            pinRecoverySignal.value += 1
-            Toast.makeText(this, "Master PIN updated. Please enter your new PIN to unlock.", Toast.LENGTH_LONG).show()
+            notifyPinRecovered()
         }
     }
 
@@ -104,8 +114,13 @@ class LockScreenActivity : FragmentActivity() {
                         putExtra("IS_RECOVERY", true)
                         putExtra("FROM_LOCK_SCREEN", true)
                         putExtra("LOCKED_APP_PACKAGE", currentLockedPackage.value)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    recoveryLauncher.launch(intent)
+                    try {
+                        recoveryLauncher.launch(intent)
+                    } catch (e: Exception) {
+                        startActivity(intent)
+                    }
                 }
             )
         }
@@ -245,6 +260,10 @@ class LockScreenActivity : FragmentActivity() {
     private fun handleIntent(intent: Intent?) {
         val pkg = intent?.getStringExtra("LOCKED_APP_PACKAGE")
         currentLockedPackage.value = pkg
+        if (intent?.getBooleanExtra("PIN_RECOVERED", false) == true) {
+            intent.removeExtra("PIN_RECOVERED")
+            notifyPinRecovered()
+        }
     }
 
     private fun bringAppToFront(packageName: String) {
@@ -282,6 +301,7 @@ fun LockScreenUI(
 
     val isSelfLock = lockedAppPackage == null || lockedAppPackage == context.packageName
     var adminMode by remember(lockedAppPackage) { mutableStateOf(isSelfLock) }
+    var showPinVerificationForRecovery by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -328,6 +348,25 @@ fun LockScreenUI(
         } catch (e: Exception) {
             ContextCompat.getDrawable(context, R.mipmap.ic_launcher_round)
         }
+    }
+
+    if (showPinVerificationForRecovery) {
+        MasterPinVerificationView(
+            title = "Verify Master PIN",
+            subtitle = "Enter your 6-digit Master PIN to access account recovery",
+            verifyAndAdvance = { candidatePin ->
+                !RateLimitManager.isLockedOut(context) &&
+                    PinManager.verifyPin(context, candidatePin)
+            },
+            onVerified = {
+                showPinVerificationForRecovery = false
+                onForgotPin()
+            },
+            onCancel = {
+                showPinVerificationForRecovery = false
+            }
+        )
+        return
     }
 
     if (adminMode && isLockedOut) {
@@ -465,7 +504,7 @@ fun LockScreenUI(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     if (isPinSet && !isLockedOut) {
-                        TextButton(onClick = onForgotPin) {
+                        TextButton(onClick = { showPinVerificationForRecovery = true }) {
                             Text(
                                 text = "Forgot PIN?",
                                 color = Color.White.copy(alpha = 0.8f),
