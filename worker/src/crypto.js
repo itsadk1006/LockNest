@@ -97,7 +97,7 @@ async function verifyOtp(candidateOtp, salt, storedHash, hmacSecret) {
   return timingSafeEqual(candidateHash, storedHash);
 }
 
-module.exports = {
+export {
   generateOtp,
   generateRandomHex,
   hashSha256,

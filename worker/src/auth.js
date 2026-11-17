@@ -216,7 +216,7 @@ async function verifyFirebaseIdToken(token, projectId, requireRecentAuth = true,
   return payload;
 }
 
-module.exports = {
+export {
   verifyFirebaseIdToken,
   parseJwt,
   setTestJwks,

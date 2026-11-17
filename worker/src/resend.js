@@ -91,7 +91,7 @@ async function sendOtpEmail({ toEmail, otp, resendApiKey, senderEmail = DEFAULT_
   return await response.json();
 }
 
-module.exports = {
+export {
   sendOtpEmail,
   DEFAULT_SENDER
 };

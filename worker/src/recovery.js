@@ -3,14 +3,14 @@
  * Implements atomic rate limiting, challenge life-cycle, OTP verification, and single-use recovery grants
  */
 
-const {
+import {
   generateOtp,
   generateRandomHex,
   hashSha256,
   hashOtpWithHmac,
   verifyOtp
-} = require("./crypto");
-const { sendOtpEmail } = require("./resend");
+} from "./crypto.js";
+import { sendOtpEmail } from "./resend.js";
 
 const OTP_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
 const GRANT_LIFETIME_MS = 15 * 60 * 1000; // 15 minutes
@@ -308,7 +308,7 @@ async function handleCompleteRecovery(db, { uid, recoveryToken, deviceId, idempo
   };
 }
 
-module.exports = {
+export {
   OTP_LIFETIME_MS,
   GRANT_LIFETIME_MS,
   RATE_LIMIT_COOLDOWN_MS,

@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "LockNest Cloudflare Worker for Master PIN Recovery via Cloudflare D1 and Resend",
   "main": "src/index.js",
+  "type": "module",
   "scripts": {
     "test": "node --test test/**/*.test.js"
   },
