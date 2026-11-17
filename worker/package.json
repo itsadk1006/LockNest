@@ -1,0 +1,20 @@
+{
+  "name": "locknest-recovery-worker",
+  "version": "1.0.0",
+  "description": "LockNest Cloudflare Worker for Master PIN Recovery via Cloudflare D1 and Resend",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/**/*.test.js"
+  },
+  "keywords": [
+    "locknest",
+    "recovery",
+    "cloudflare-worker",
+    "d1",
+    "resend"
+  ],
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
