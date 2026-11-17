@@ -14,9 +14,16 @@ object BackendConfig {
     // Default placeholder URL representing an unconfigured backend deployment
     const val DEFAULT_UNCONFIGURED_URL = ""
 
+    // Deployed Cloudflare Worker production base URL
+    const val PRODUCTION_WORKER_BASE_URL = "https://locknest-recovery-worker.itsadk1006.workers.dev"
+
     fun getBaseUrl(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_BASE_URL, DEFAULT_UNCONFIGURED_URL) ?: DEFAULT_UNCONFIGURED_URL
+        val saved = prefs.getString(KEY_BASE_URL, null)
+        if (!saved.isNullOrBlank()) {
+            return saved
+        }
+        return PRODUCTION_WORKER_BASE_URL
     }
 
     fun setBaseUrl(context: Context, url: String) {
@@ -30,7 +37,11 @@ object BackendConfig {
         if (!workerUrl.isNullOrBlank()) {
             return workerUrl
         }
-        return getBaseUrl(context)
+        val baseUrl = prefs.getString(KEY_BASE_URL, null)
+        if (!baseUrl.isNullOrBlank()) {
+            return baseUrl
+        }
+        return PRODUCTION_WORKER_BASE_URL
     }
 
     fun setWorkerBaseUrl(context: Context, url: String) {

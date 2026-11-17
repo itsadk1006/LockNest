@@ -22,9 +22,10 @@ class WorkerRecoveryBackendTest {
     }
 
     @Test
-    fun `getBaseUrl returns empty string when not configured`() {
+    fun `getBaseUrl returns configured production worker URL by default`() {
         val url = WorkerRecoveryBackend.getBaseUrl(null)
-        assertEquals("", url)
+        assertEquals("https://locknest-recovery-worker.itsadk1006.workers.dev", url)
+        assertTrue("Worker URL must use HTTPS", url.startsWith("https://"))
     }
 
     @Test
@@ -35,6 +36,7 @@ class WorkerRecoveryBackendTest {
 
     @Test
     fun `requestOtp fails with 503 when base URL is unconfigured`() = runBlocking {
+        WorkerRecoveryBackend.testBaseUrl = "" // Explicitly unconfigured
         WorkerRecoveryBackend.testTokenProvider = { "mock-id-token" }
         val result = WorkerRecoveryBackend.requestOtp(context = null, deviceId = "test-device-id")
 
@@ -42,6 +44,18 @@ class WorkerRecoveryBackendTest {
         val error = result as BackendResult.Error
         assertEquals(503, error.code)
         assertTrue(error.message.contains("not configured"))
+    }
+
+    @Test
+    fun `requestOtp fails with 400 when insecure HTTP URL is provided`() = runBlocking {
+        WorkerRecoveryBackend.testBaseUrl = "http://insecure-domain.workers.dev"
+        WorkerRecoveryBackend.testTokenProvider = { "mock-id-token" }
+        val result = WorkerRecoveryBackend.requestOtp(context = null, deviceId = "test-device-id")
+
+        assertTrue("Expected BackendResult.Error", result is BackendResult.Error)
+        val error = result as BackendResult.Error
+        assertEquals(400, error.code)
+        assertTrue(error.message.contains("must use HTTPS"))
     }
 
     @Test
@@ -58,6 +72,7 @@ class WorkerRecoveryBackendTest {
 
     @Test
     fun `verifyOtp fails with 503 when base URL is unconfigured`() = runBlocking {
+        WorkerRecoveryBackend.testBaseUrl = ""
         WorkerRecoveryBackend.testTokenProvider = { "mock-id-token" }
         val result = WorkerRecoveryBackend.verifyOtp(context = null, sessionToken = "session-1", otp = "123456", deviceId = "dev-1")
 
@@ -69,6 +84,7 @@ class WorkerRecoveryBackendTest {
 
     @Test
     fun `completeRecovery fails with 503 when base URL is unconfigured`() = runBlocking {
+        WorkerRecoveryBackend.testBaseUrl = ""
         WorkerRecoveryBackend.testTokenProvider = { "mock-id-token" }
         val result = WorkerRecoveryBackend.completeRecovery(context = null, recoveryToken = "token-1", deviceId = "dev-1", idempotencyKey = "idemp-1")
 
