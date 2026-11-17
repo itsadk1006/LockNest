@@ -1,30 +1,31 @@
-const { test, describe, beforeEach } = require("node:test");
-const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
+import { test, describe, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
 
-const {
+import {
   generateOtp,
   generateRandomHex,
   hashSha256,
   hashOtpWithHmac,
   verifyOtp
-} = require("../src/crypto");
+} from "../src/crypto.js";
 
-const {
+import {
   verifyFirebaseIdToken,
   setTestJwks,
   parseJwt
-} = require("../src/auth");
+} from "../src/auth.js";
 
-const {
+import {
   checkAndUpdateRateLimit,
   handleRequestOtp,
   handleVerifyOtp,
   handleCompleteRecovery
-} = require("../src/recovery");
+} from "../src/recovery.js";
 
-const { fetch: workerFetch } = require("../src/index");
-const { MockD1 } = require("./mockD1");
+import worker from "../src/index.js";
+const workerFetch = worker.fetch;
+import { MockD1 } from "./mockD1.js";
 
 const TEST_PROJECT_ID = "locknest-d24e9";
 const TEST_HMAC_SECRET = "test-super-secret-hmac-key-12345";

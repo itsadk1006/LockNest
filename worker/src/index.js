@@ -8,12 +8,12 @@
  * - POST /recovery/complete
  */
 
-const { verifyFirebaseIdToken } = require("./auth");
-const {
+import { verifyFirebaseIdToken } from "./auth.js";
+import {
   handleRequestOtp,
   handleVerifyOtp,
   handleCompleteRecovery
-} = require("./recovery");
+} from "./recovery.js";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -143,7 +143,10 @@ async function handleFetch(request, env, _ctx) {
   }
 }
 
-// Support both ES module and CommonJS export formats
-module.exports = {
-  fetch: handleFetch
+export default {
+  async fetch(request, env, ctx) {
+    return handleFetch(request, env, ctx);
+  }
 };
+
+export { handleFetch };

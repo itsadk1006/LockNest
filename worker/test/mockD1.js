@@ -179,4 +179,4 @@ class MockD1 {
   }
 }
 
-module.exports = { MockD1 };
+export { MockD1 };
