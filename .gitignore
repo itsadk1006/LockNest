@@ -28,9 +28,11 @@ venv/
 ENV/
 env/
 
-# Node.js
+# Node.js & Cloudflare Worker
 node_modules/
 */node_modules/
 package-lock.json
 */package-lock.json
+.wrangler/
+*/.wrangler/
 

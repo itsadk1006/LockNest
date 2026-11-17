@@ -75,6 +75,11 @@ async function handleFetch(request, env, _ctx) {
   const hmacSecret = env.OTP_HMAC_SECRET || "locknest-default-dev-hmac-secret-change-in-prod";
   const resendApiKey = env.RESEND_API_KEY || "mock_resend_key";
   const senderEmail = env.SENDER_EMAIL;
+  const db = env.DB || env.locknest_recovery_d1;
+
+  if (!db) {
+    return errorResponse({ status: 500, message: "Database binding (env.DB) is not configured." });
+  }
 
   try {
     let body = {};
@@ -92,7 +97,7 @@ async function handleFetch(request, env, _ctx) {
       // Require recent authentication (<= 10 min) and verified email
       const auth = await verifyFirebaseIdToken(token, projectId, true);
 
-      const result = await handleRequestOtp(env.DB, {
+      const result = await handleRequestOtp(db, {
         uid: auth.sub,
         email: auth.email,
         deviceId: body.deviceId,
@@ -108,7 +113,7 @@ async function handleFetch(request, env, _ctx) {
       const token = extractBearerToken(request);
       const auth = await verifyFirebaseIdToken(token, projectId, false);
 
-      const result = await handleVerifyOtp(env.DB, {
+      const result = await handleVerifyOtp(db, {
         uid: auth.sub,
         sessionToken: body.sessionToken,
         otp: body.otp,
@@ -123,7 +128,7 @@ async function handleFetch(request, env, _ctx) {
       const token = extractBearerToken(request);
       const auth = await verifyFirebaseIdToken(token, projectId, false);
 
-      const result = await handleCompleteRecovery(env.DB, {
+      const result = await handleCompleteRecovery(db, {
         uid: auth.sub,
         recoveryToken: body.recoveryToken,
         deviceId: body.deviceId,

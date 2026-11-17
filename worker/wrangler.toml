@@ -2,11 +2,11 @@ name = "locknest-recovery-worker"
 main = "src/index.js"
 compatibility_date = "2024-04-01"
 
-# Cloudflare D1 Database Binding
+# Cloudflare D1 Database Binding (matches env.DB in worker code)
 [[d1_databases]]
 binding = "DB"
 database_name = "locknest-recovery-d1"
-database_id = "placeholder-d1-id"
+database_id = "8c5f063c-bf69-4bd6-a81f-3c988b62939b"
 
 # Worker Environment Variables (Non-sensitive)
 [vars]
@@ -14,5 +14,5 @@ FIREBASE_PROJECT_ID = "locknest-d24e9"
 SENDER_EMAIL = "LockNest Security <onboarding@resend.dev>"
 
 # Secrets to be configured via Wrangler (not hardcoded):
-# - RESEND_API_KEY (Wrangler secret put RESEND_API_KEY)
-# - OTP_HMAC_SECRET (Wrangler secret put OTP_HMAC_SECRET)
+# - RESEND_API_KEY (wrangler secret put RESEND_API_KEY)
+# - OTP_HMAC_SECRET (wrangler secret put OTP_HMAC_SECRET)
