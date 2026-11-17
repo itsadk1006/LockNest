@@ -35,6 +35,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.google.android.gms.tasks.Task
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.lockee.myapplication.LockeeApp
 import com.lockee.myapplication.security.BiometricAuthManager
 import com.lockee.myapplication.security.BiometricHardwareStatus
 import com.lockee.myapplication.security.PinManager
@@ -62,12 +66,21 @@ import com.lockee.myapplication.ui.theme.LockeeWarningYellow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
+
+private suspend fun <T> Task<T>.awaitTask(): T = suspendCoroutine { cont ->
+    addOnSuccessListener { cont.resume(it) }
+    addOnFailureListener { cont.resumeWithException(it) }
+}
+
 /**
- * First-Time Master PIN and Account Security Setup Wizard (Phase 8, Part 4).
+ * First-Time Master PIN and Account Security Setup Wizard.
  *
  * Sequence:
  * STEP 1: CREATE MASTER PIN (6-digit PIN with matching confirmation, stored via PBKDF2)
- * STEP 2: REGISTER EMAIL (email validation, backend OTP dispatch, verified before saving)
+ * STEP 2: REGISTER EMAIL & FIREBASE AUTH (Firebase email/password + standard verification email)
  * STEP 3: ENABLE BIOMETRIC AUTHENTICATION (AndroidX BiometricPrompt check, strong auth)
  * STEP 4: COMPLETE SETUP (persistent completion state, prevents unnecessary restarts)
  */
@@ -94,16 +107,15 @@ fun SecuritySetupScreen(
     var enteredEmail by remember {
         mutableStateOf(AccountSecurityManager.getRegisteredEmail(context) ?: "")
     }
-    var backendUrlInput by remember { mutableStateOf(BackendConfig.getBaseUrl(context)) }
-    var isBackendConfigured by remember { mutableStateOf(BackendConfig.isConfigured(context)) }
-    var enteredOtp by remember { mutableStateOf("") }
-    var otpSessionToken by remember { mutableStateOf<String?>(null) }
-    var otpExpiresAtMs by remember { mutableStateOf(0L) }
+    var enteredPassword by remember { mutableStateOf("") }
+    var enteredConfirmPassword by remember { mutableStateOf("") }
+    var passwordErrorMessage by remember { mutableStateOf<String?>(null) }
+    var isAwaitingFirebaseVerification by remember { mutableStateOf(false) }
+    var isCheckingStatus by remember { mutableStateOf(false) }
+
     var resendCooldownSeconds by remember { mutableStateOf(0L) }
     var isSendingOtp by remember { mutableStateOf(false) }
-    var isVerifyingOtp by remember { mutableStateOf(false) }
     var emailErrorMessage by remember { mutableStateOf<String?>(null) }
-    var otpErrorMessage by remember { mutableStateOf<String?>(null) }
     var emailSuccessMessage by remember { mutableStateOf<String?>(null) }
 
     // Step 3: Biometric states
@@ -116,86 +128,136 @@ fun SecuritySetupScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 biometricSummary = BiometricAuthManager.inspectAvailability(context)
+                if (currentStep == SecuritySetupStep.REGISTER_EMAIL && isAwaitingFirebaseVerification) {
+                    val user = FirebaseAuth.getInstance().currentUser
+                    if (user != null) {
+                        coroutineScope.launch {
+                            try {
+                                user.reload().awaitTask()
+                                if (user.isEmailVerified) {
+                                    LockeeApp.cancelEmailAuthTimeout()
+                                    AccountSecurityManager.saveFirebaseAccount(
+                                        context = context,
+                                        uid = user.uid,
+                                        email = user.email ?: enteredEmail.trim(),
+                                        verified = true
+                                    )
+                                    currentStep = SecuritySetupStep.ENABLE_BIOMETRIC
+                                    AccountSecurityManager.setSetupStep(context, SecuritySetupStep.ENABLE_BIOMETRIC)
+                                }
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // OTP countdown
-    LaunchedEffect(otpExpiresAtMs, resendCooldownSeconds) {
-        while (otpExpiresAtMs > System.currentTimeMillis() || resendCooldownSeconds > 0L) {
+    // Cooldown timer
+    LaunchedEffect(resendCooldownSeconds) {
+        while (resendCooldownSeconds > 0L) {
             delay(1000L)
-            if (resendCooldownSeconds > 0L) {
-                resendCooldownSeconds -= 1L
-            }
+            resendCooldownSeconds -= 1L
         }
     }
 
-    val handleSendRegistrationOtp: () -> Unit = {
+    val handleSendFirebaseVerification: () -> Unit = {
         focusManager.clearFocus()
         emailErrorMessage = null
-        otpErrorMessage = null
+        passwordErrorMessage = null
         emailSuccessMessage = null
 
         val validation = AccountSecurityManager.validateEmailFormat(enteredEmail)
         if (validation !is EmailValidationResult.Valid) {
             emailErrorMessage = (validation as EmailValidationResult.Invalid).reason
+        } else if (enteredPassword.length < 6) {
+            passwordErrorMessage = "Password must be at least 6 characters."
+        } else if (enteredPassword != enteredConfirmPassword) {
+            passwordErrorMessage = "Passwords do not match."
         } else {
             val cleanEmail = validation.normalizedEmail
-            val deviceId = AccountSecurityManager.getOrCreateDeviceId(context)
             isSendingOtp = true
             coroutineScope.launch {
-                val backend = LockNestBackendProvider.getBackend(context)
-                // Register email pending verification
-                backend.registerEmail(cleanEmail, deviceId)
-                when (val result = backend.requestOtp(cleanEmail, OtpPurpose.REGISTRATION, deviceId)) {
-                    is BackendResult.Success -> {
-                        isSendingOtp = false
-                        otpSessionToken = result.data.sessionToken
-                        otpExpiresAtMs = result.data.expiresAtMs
-                        resendCooldownSeconds = result.data.cooldownSeconds
-                        enteredOtp = ""
-                        emailSuccessMessage = "Verification code dispatched to $cleanEmail."
+                try {
+                    val auth = FirebaseAuth.getInstance()
+                    val user = try {
+                        val createResult = auth.createUserWithEmailAndPassword(cleanEmail, enteredPassword).awaitTask()
+                        createResult.user
+                    } catch (e: FirebaseAuthUserCollisionException) {
+                        val signInResult = auth.signInWithEmailAndPassword(cleanEmail, enteredPassword).awaitTask()
+                        signInResult.user
                     }
-                    is BackendResult.Error -> {
+
+                    if (user != null) {
+                        user.sendEmailVerification().awaitTask()
                         isSendingOtp = false
-                        emailErrorMessage = result.message
+                        isAwaitingFirebaseVerification = true
+                        resendCooldownSeconds = 60L
+                        LockeeApp.scheduleEmailAuthTimeout(300_000L)
+                        emailSuccessMessage = "Verification link sent to $cleanEmail."
+                    } else {
+                        isSendingOtp = false
+                        emailErrorMessage = "Failed to establish user session."
                     }
+                } catch (e: Exception) {
+                    isSendingOtp = false
+                    emailErrorMessage = e.localizedMessage ?: "Failed to send verification email."
                 }
             }
         }
     }
 
-    val handleVerifyRegistrationOtp: () -> Unit = {
+    val checkFirebaseStatus: () -> Unit = {
         focusManager.clearFocus()
-        otpErrorMessage = null
-
-        val token = otpSessionToken
-        val deviceId = AccountSecurityManager.getOrCreateDeviceId(context)
-        if (token == null) {
-            otpErrorMessage = "Please request a verification code first."
-        } else if (System.currentTimeMillis() > otpExpiresAtMs) {
-            otpErrorMessage = "Verification code has expired. Please request a new code."
-        } else if (enteredOtp.length != 6 || !enteredOtp.all { it.isDigit() }) {
-            otpErrorMessage = "Please enter the complete 6-digit code."
-        } else {
-            isVerifyingOtp = true
+        emailErrorMessage = null
+        val user = FirebaseAuth.getInstance().currentUser
+        if (user != null) {
+            isCheckingStatus = true
             coroutineScope.launch {
-                val backend = LockNestBackendProvider.getBackend(context)
-                when (val result = backend.verifyOtp(enteredEmail.trim(), enteredOtp.trim(), token, deviceId)) {
-                    is BackendResult.Success -> {
-                        isVerifyingOtp = false
-                        // Save email as verified (ONLY verified email can be saved)
-                        AccountSecurityManager.saveRegisteredEmail(context, enteredEmail.trim(), verified = true)
-                        // Advance to Step 3
+                try {
+                    user.reload().awaitTask()
+                    isCheckingStatus = false
+                    if (user.isEmailVerified) {
+                        LockeeApp.cancelEmailAuthTimeout()
+                        AccountSecurityManager.saveFirebaseAccount(
+                            context = context,
+                            uid = user.uid,
+                            email = user.email ?: enteredEmail.trim(),
+                            verified = true
+                        )
                         currentStep = SecuritySetupStep.ENABLE_BIOMETRIC
                         AccountSecurityManager.setSetupStep(context, SecuritySetupStep.ENABLE_BIOMETRIC)
+                    } else {
+                        emailErrorMessage = "Email not yet verified. Please click the link in your email and tap Check again."
                     }
-                    is BackendResult.Error -> {
-                        isVerifyingOtp = false
-                        otpErrorMessage = result.message
-                    }
+                } catch (e: Exception) {
+                    isCheckingStatus = false
+                    emailErrorMessage = e.localizedMessage ?: "Failed to check verification status."
+                }
+            }
+        } else {
+            emailErrorMessage = "No active session found. Please resend the verification link."
+        }
+    }
+
+    val handleResendFirebaseLink: () -> Unit = {
+        focusManager.clearFocus()
+        emailErrorMessage = null
+        val user = FirebaseAuth.getInstance().currentUser
+        if (user != null && resendCooldownSeconds == 0L) {
+            isSendingOtp = true
+            coroutineScope.launch {
+                try {
+                    user.sendEmailVerification().awaitTask()
+                    isSendingOtp = false
+                    resendCooldownSeconds = 60L
+                    LockeeApp.scheduleEmailAuthTimeout(300_000L)
+                    emailSuccessMessage = "Verification link resent successfully."
+                } catch (e: Exception) {
+                    isSendingOtp = false
+                    emailErrorMessage = e.localizedMessage ?: "Failed to resend verification link."
                 }
             }
         }
@@ -368,7 +430,7 @@ fun SecuritySetupScreen(
             }
 
             // ================================================================
-            // STEP 2: REGISTER EMAIL & VERIFY OTP
+            // STEP 2: REGISTER EMAIL & FIREBASE AUTHENTICATION
             // ================================================================
             SecuritySetupStep.REGISTER_EMAIL -> {
                 Column(
@@ -408,77 +470,16 @@ fun SecuritySetupScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "Step 2: Add your email address for secure PIN recovery if you ever forget your Master PIN.",
+                        text = "Step 2: Create your Firebase recovery account. A verification link will be sent to confirm your email.",
                         fontSize = 14.sp,
                         color = LockeeTextSecondaryDark,
                         textAlign = TextAlign.Center,
                         lineHeight = 20.sp
                     )
 
-                    Spacer(modifier = Modifier.height(26.dp))
+                    Spacer(modifier = Modifier.height(24.dp))
 
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = LockeeDarkSurface),
-                        border = BorderStroke(1.dp, LockeeDarkBorder)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Text(
-                                text = "Your Recovery Email",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = LockeeTextSecondaryDark
-                            )
-
-                            CustomTextField(
-                                value = enteredEmail,
-                                onValueChange = {
-                                    enteredEmail = it
-                                    emailErrorMessage = null
-                                },
-                                placeholder = "name@example.com",
-                                leadingIcon = Icons.Default.Email,
-                                singleLine = true,
-                                isError = emailErrorMessage != null,
-                                errorMessage = emailErrorMessage,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Email,
-                                    imeAction = ImeAction.Done
-                                ),
-                                keyboardActions = KeyboardActions(onDone = { handleSendRegistrationOtp() }),
-                                containerColor = Color(0x22FFFFFF)
-                            )
-
-                            CustomButton(
-                                text = if (isSendingOtp) "Sending Code..." else if (otpSessionToken != null) "Resend Code" else "Send Verification Code",
-                                onClick = handleSendRegistrationOtp,
-                                enabled = !isSendingOtp && resendCooldownSeconds == 0L,
-                                isLoading = isSendingOtp,
-                                containerColor = LockeePrimaryBlue,
-                                contentColor = Color.White
-                            )
-
-                            if (resendCooldownSeconds > 0L) {
-                                Text(
-                                    text = "Resend available in ${resendCooldownSeconds}s",
-                                    fontSize = 12.sp,
-                                    color = LockeeTextSecondaryDark,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-                    }
-
-                    if (otpSessionToken != null) {
-                        Spacer(modifier = Modifier.height(18.dp))
-
+                    if (!isAwaitingFirebaseVerification) {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(20.dp),
@@ -492,46 +493,179 @@ fun SecuritySetupScreen(
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 Text(
-                                    text = "Enter Verification Code",
+                                    text = "Your Recovery Email",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = LockeeTextSecondaryDark
                                 )
 
                                 CustomTextField(
-                                    value = enteredOtp,
+                                    value = enteredEmail,
                                     onValueChange = {
-                                        if (it.length <= 6 && it.all { ch -> ch.isDigit() }) {
-                                            enteredOtp = it
-                                            otpErrorMessage = null
-                                        }
+                                        enteredEmail = it
+                                        emailErrorMessage = null
                                     },
-                                    placeholder = "6-digit OTP",
+                                    placeholder = "name@example.com",
+                                    leadingIcon = Icons.Default.Email,
+                                    singleLine = true,
+                                    isError = emailErrorMessage != null,
+                                    errorMessage = emailErrorMessage,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Email,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    containerColor = Color(0x22FFFFFF)
+                                )
+
+                                Text(
+                                    text = "Firebase Account Password",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LockeeTextSecondaryDark
+                                )
+
+                                CustomTextField(
+                                    value = enteredPassword,
+                                    onValueChange = {
+                                        enteredPassword = it
+                                        passwordErrorMessage = null
+                                    },
+                                    placeholder = "At least 6 characters",
                                     leadingIcon = Icons.Default.Lock,
                                     singleLine = true,
-                                    isError = otpErrorMessage != null,
-                                    errorMessage = otpErrorMessage,
+                                    isError = passwordErrorMessage != null,
                                     keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Number,
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    containerColor = Color(0x22FFFFFF)
+                                )
+
+                                Text(
+                                    text = "Confirm Password",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LockeeTextSecondaryDark
+                                )
+
+                                CustomTextField(
+                                    value = enteredConfirmPassword,
+                                    onValueChange = {
+                                        enteredConfirmPassword = it
+                                        passwordErrorMessage = null
+                                    },
+                                    placeholder = "Re-enter password",
+                                    leadingIcon = Icons.Default.Lock,
+                                    singleLine = true,
+                                    isError = passwordErrorMessage != null,
+                                    errorMessage = passwordErrorMessage,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
                                         imeAction = ImeAction.Done
                                     ),
-                                    keyboardActions = KeyboardActions(onDone = { handleVerifyRegistrationOtp() }),
+                                    keyboardActions = KeyboardActions(onDone = { handleSendFirebaseVerification() }),
                                     containerColor = Color(0x22FFFFFF)
                                 )
 
                                 CustomButton(
-                                    text = if (isVerifyingOtp) "Verifying..." else "Verify & Continue",
-                                    onClick = handleVerifyRegistrationOtp,
-                                    enabled = !isVerifyingOtp && enteredOtp.length == 6,
-                                    isLoading = isVerifyingOtp,
-                                    containerColor = LockeeGreen,
+                                    text = if (isSendingOtp) "Sending Verification..." else "Send Verification Email",
+                                    onClick = handleSendFirebaseVerification,
+                                    enabled = !isSendingOtp && enteredEmail.isNotBlank() && enteredPassword.isNotBlank(),
+                                    isLoading = isSendingOtp,
+                                    containerColor = LockeePrimaryBlue,
                                     contentColor = Color.White
                                 )
                             }
                         }
+                    } else {
+                        // Card displayed when verification email has been dispatched
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = LockeeDarkSurface),
+                            border = BorderStroke(1.dp, LockeeDarkBorder)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = LockeeGreen,
+                                    modifier = Modifier.size(48.dp)
+                                )
+
+                                Text(
+                                    text = "Verification Email Sent",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center
+                                )
+
+                                Text(
+                                    text = "We sent a verification link to:\n${enteredEmail.trim()}",
+                                    fontSize = 14.sp,
+                                    color = LockeeTextSecondaryDark,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 20.sp
+                                )
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color(0x1A4CAF50),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Open your email app and click the link to verify your email. LockNest remains unlocked for 5 minutes during this process.",
+                                        fontSize = 12.sp,
+                                        color = LockeeGreen,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+
+                                if (emailErrorMessage != null) {
+                                    Text(
+                                        text = emailErrorMessage ?: "",
+                                        fontSize = 13.sp,
+                                        color = LockeeRed,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+
+                                CustomButton(
+                                    text = if (isCheckingStatus) "Checking Status..." else "I Verified My Email",
+                                    onClick = checkFirebaseStatus,
+                                    enabled = !isCheckingStatus,
+                                    isLoading = isCheckingStatus,
+                                    containerColor = LockeeGreen,
+                                    contentColor = Color.White
+                                )
+
+                                CustomOutlinedButton(
+                                    text = if (resendCooldownSeconds > 0L) "Resend link in ${resendCooldownSeconds}s" else "Resend Verification Link",
+                                    onClick = handleResendFirebaseLink,
+                                    enabled = resendCooldownSeconds == 0L && !isSendingOtp,
+                                    borderColor = LockeeDarkBorder,
+                                    contentColor = Color.White
+                                )
+
+                                TextButton(onClick = {
+                                    LockeeApp.cancelEmailAuthTimeout()
+                                    isAwaitingFirebaseVerification = false
+                                }) {
+                                    Text("Change Email Address", color = LockeeTextSecondaryDark, fontSize = 13.sp)
+                                }
+                            }
+                        }
                     }
 
-                    if (emailSuccessMessage != null) {
+                    if (emailSuccessMessage != null && !isAwaitingFirebaseVerification) {
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
                             text = emailSuccessMessage ?: "",
@@ -539,64 +673,6 @@ fun SecuritySetupScreen(
                             color = LockeeGreen,
                             textAlign = TextAlign.Center
                         )
-                    }
-
-                    if (!BackendConfig.isConfigured(context) && !isBackendConfigured) {
-                        Spacer(modifier = Modifier.height(18.dp))
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = LockeeDarkSurface,
-                            border = BorderStroke(1.dp, LockeeDarkBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Info,
-                                        contentDescription = null,
-                                        tint = LockeeWarningYellow,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Verification Server Required",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                                Text(
-                                    text = "LockNest enforces real email OTP verification. An email cannot be registered without successful verification through your Flask backend.",
-                                    fontSize = 12.sp,
-                                    color = LockeeTextSecondaryDark,
-                                    lineHeight = 17.sp
-                                )
-                                CustomTextField(
-                                    value = backendUrlInput,
-                                    onValueChange = { backendUrlInput = it },
-                                    placeholder = "http://10.0.2.2:5000 or https://api.domain.com",
-                                    singleLine = true,
-                                    containerColor = Color(0x22FFFFFF)
-                                )
-                                CustomButton(
-                                    text = "Save Server Endpoint",
-                                    onClick = {
-                                        if (backendUrlInput.isNotBlank()) {
-                                            BackendConfig.setBaseUrl(context, backendUrlInput.trim())
-                                            isBackendConfigured = true
-                                        }
-                                    },
-                                    enabled = backendUrlInput.isNotBlank(),
-                                    containerColor = LockeePrimaryBlue,
-                                    contentColor = Color.White
-                                )
-                            }
-                        }
                     }
 
                     Spacer(modifier = Modifier.height(24.dp))

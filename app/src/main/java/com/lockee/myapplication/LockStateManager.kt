@@ -1,6 +1,7 @@
 package com.lockee.myapplication
 
 import android.content.Context
+import android.os.SystemClock
 import com.lockee.myapplication.security.model.LockedApp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,7 +32,29 @@ object LockStateManager {
 
     private var lockeeUnlocked = false
 
+    // Preserved unchanged for Device Administrator activation flow
     var isAwaitingExternalAuth: Boolean = false
+
+    // Dedicated monotonic state for external Firebase email authentication
+    private var awaitingEmailVerificationUntil: Long = 0L
+
+    fun startAwaitingEmailVerification(timeoutMs: Long = 300_000L) {
+        awaitingEmailVerificationUntil = SystemClock.elapsedRealtime() + timeoutMs
+    }
+
+    fun stopAwaitingEmailVerification() {
+        awaitingEmailVerificationUntil = 0L
+    }
+
+    fun isAwaitingEmailVerification(): Boolean {
+        return awaitingEmailVerificationUntil > 0L &&
+                SystemClock.elapsedRealtime() < awaitingEmailVerificationUntil
+    }
+
+    fun isEmailVerificationExpired(): Boolean {
+        return awaitingEmailVerificationUntil > 0L &&
+                SystemClock.elapsedRealtime() >= awaitingEmailVerificationUntil
+    }
 
     fun setLockeeUnlocked(value: Boolean) {
         lockeeUnlocked = value

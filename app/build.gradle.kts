@@ -35,9 +35,6 @@ android {
         jvmTarget = "17"
     }
     
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.3"
-    }
 }
 
 dependencies {
@@ -81,9 +78,16 @@ dependencies {
     implementation("androidx.core:core-splashscreen:1.0.1")
 
     // Firebase Bill of Materials
-    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation(platform("com.google.firebase:firebase-bom:33.10.0"))
 
-     // Firebase Authentication
+    // Firebase Authentication
     implementation("com.google.firebase:firebase-auth")
+
+    // Firebase Cloud Functions (Callable)
+    implementation("com.google.firebase:firebase-functions")
+
+    // Firebase App Check
+    implementation("com.google.firebase:firebase-appcheck-playintegrity")
+    debugImplementation("com.google.firebase:firebase-appcheck-debug")
 }
 

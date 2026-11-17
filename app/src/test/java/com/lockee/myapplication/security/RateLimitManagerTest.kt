@@ -20,7 +20,7 @@ class RateLimitManagerTest {
     }
 
     @Test
-    fun `fifth failed attempt triggers 30 second lockout and resets counter`() {
+    fun `fifth failed attempt triggers 5 minute lockout and resets counter`() {
         val now = 100_000L
         val decision = RateLimitManager.evaluateFailedAttempt(previousAttempts = 4, nowMs = now)
 

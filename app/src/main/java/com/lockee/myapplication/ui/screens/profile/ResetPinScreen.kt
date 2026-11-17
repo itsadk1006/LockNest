@@ -39,6 +39,14 @@ import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.google.android.gms.tasks.Task
+import com.google.firebase.auth.FirebaseAuth
+import com.lockee.myapplication.LockeeApp
+import com.lockee.myapplication.security.recovery.FirebaseRecoveryBackend
+import com.lockee.myapplication.security.recovery.RecoveryMode
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
 import com.lockee.myapplication.LockScreenActivity
 import com.lockee.myapplication.security.ActivityLogManager
 import com.lockee.myapplication.security.BiometricAuthManager
@@ -66,6 +74,11 @@ import com.lockee.myapplication.ui.theme.LockeeTextSecondaryDark
 import com.lockee.myapplication.ui.theme.LockeeWarningYellow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private suspend fun <T> Task<T>.awaitTask(): T = suspendCoroutine { cont ->
+    addOnSuccessListener { cont.resume(it) }
+    addOnFailureListener { cont.resumeWithException(it) }
+}
 
 private enum class RecoveryStep {
     EMAIL_VERIFICATION,   // Screen 1: Verify registered email address with real OTP
@@ -126,6 +139,14 @@ fun ResetPinScreen(
     var otpErrorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
     var recoveryToken by remember { mutableStateOf<String?>(null) }
+
+    // Firebase Recovery Authentication states
+    val recoveryMode = remember { AccountSecurityManager.getRecoveryMode(activity) }
+    var firebasePassword by remember { mutableStateOf("") }
+    var firebasePasswordError by remember { mutableStateOf<String?>(null) }
+    var isAuthenticatingFirebase by remember { mutableStateOf(false) }
+    var isSendingPasswordReset by remember { mutableStateOf(false) }
+    var passwordResetSuccessMessage by remember { mutableStateOf<String?>(null) }
 
     // Screen 2: PIN entry states
     var enteredPinDigits by remember { mutableStateOf("") }
@@ -272,6 +293,86 @@ fun ResetPinScreen(
         }
     }
 
+    val handleFirebaseRecoveryAuth: () -> Unit = {
+        focusManager.clearFocus()
+        firebasePasswordError = null
+        emailErrorMessage = null
+        infoMessage = null
+        passwordResetSuccessMessage = null
+
+        if (firebasePassword.isBlank()) {
+            firebasePasswordError = "Please enter your Firebase password."
+        } else {
+            isAuthenticatingFirebase = true
+            coroutineScope.launch {
+                try {
+                    val auth = FirebaseAuth.getInstance()
+                    val targetEmail = if (hasVerifiedRecoveryEmail) registeredEmail else enteredEmail.trim()
+
+                    val authResult = auth.signInWithEmailAndPassword(targetEmail, firebasePassword).awaitTask()
+                    val user = authResult.user
+                    if (user == null) {
+                        isAuthenticatingFirebase = false
+                        firebasePasswordError = "Authentication failed. User session unavailable."
+                        return@launch
+                    }
+
+                    user.reload().awaitTask()
+                    if (!user.isEmailVerified) {
+                        isAuthenticatingFirebase = false
+                        emailErrorMessage = "Email is not verified. Please verify your email before performing PIN recovery."
+                        return@launch
+                    }
+
+                    val deviceId = AccountSecurityManager.getOrCreateDeviceId(activity)
+                    val authCall = FirebaseRecoveryBackend.authorizeMasterPinRecovery(deviceId)
+                    isAuthenticatingFirebase = false
+
+                    if (authCall.isSuccess) {
+                        val response = authCall.getOrThrow()
+                        val token = response.recoveryToken
+                        val expiresAt = System.currentTimeMillis() + (response.expiresInSeconds * 1000L)
+                        recoveryToken = token
+                        AccountSecurityManager.recordServerRecoveryToken(activity, token, expiresAt)
+
+                        recoveryStep = RecoveryStep.ENTER_NEW_PIN
+                        enteredPinDigits = ""
+                        candidateNewPin = ""
+                        pinErrorMessage = null
+                    } else {
+                        firebasePasswordError = authCall.exceptionOrNull()?.message ?: "Recovery authorization failed."
+                    }
+                } catch (e: Exception) {
+                    isAuthenticatingFirebase = false
+                    firebasePasswordError = e.localizedMessage ?: "Authentication failed. Please check your password."
+                }
+            }
+        }
+    }
+
+    val handleSendPasswordReset: () -> Unit = {
+        focusManager.clearFocus()
+        firebasePasswordError = null
+        emailErrorMessage = null
+        val targetEmail = if (hasVerifiedRecoveryEmail) registeredEmail else enteredEmail.trim()
+        if (targetEmail.isBlank()) {
+            emailErrorMessage = "Please enter your email address."
+        } else {
+            isSendingPasswordReset = true
+            coroutineScope.launch {
+                try {
+                    FirebaseAuth.getInstance().sendPasswordResetEmail(targetEmail).awaitTask()
+                    isSendingPasswordReset = false
+                    LockeeApp.scheduleEmailAuthTimeout(300_000L)
+                    passwordResetSuccessMessage = "Password reset link sent to $targetEmail. Reset your password, then return here to log in."
+                } catch (e: Exception) {
+                    isSendingPasswordReset = false
+                    emailErrorMessage = e.localizedMessage ?: "Failed to send password reset email."
+                }
+            }
+        }
+    }
+
     // Resume interrupted staged recovery if available
     LaunchedEffect(Unit) {
         if (isRecoveryFlow) {
@@ -319,8 +420,24 @@ fun ResetPinScreen(
                         }
                     }
 
-                    val backend = LockNestBackendProvider.getBackend(activity)
-                    when (val result = backend.completeRecovery(token, deviceId, idempotencyKey)) {
+                    val isFirebase = AccountSecurityManager.getRecoveryMode(activity) == RecoveryMode.FIREBASE
+                    val finalizeResult: BackendResult<Boolean> = if (isFirebase) {
+                        val backendCall = FirebaseRecoveryBackend.finalizeMasterPinRecovery(token, deviceId, idempotencyKey)
+                        if (backendCall.isSuccess) {
+                            BackendResult.Success(true)
+                        } else {
+                            BackendResult.Error(
+                                code = 500,
+                                message = backendCall.exceptionOrNull()?.message ?: "Recovery finalization failed",
+                                isNetworkError = false
+                            )
+                        }
+                    } else {
+                        val backend = LockNestBackendProvider.getBackend(activity)
+                        backend.completeRecovery(token, deviceId, idempotencyKey)
+                    }
+
+                    when (finalizeResult) {
                         is BackendResult.Success -> {
                             val committed = AccountSecurityManager.commitPendingRecoveryUpdate(activity)
                             isFinalizingRecovery = false
@@ -344,12 +461,12 @@ fun ResetPinScreen(
                         }
                         is BackendResult.Error -> {
                             isFinalizingRecovery = false
-                            if (result.isNetworkError) {
-                                recoveryFinalizeError = "Network error: ${result.message}. Your pending update is securely staged. Tap to retry."
+                            if (finalizeResult.isNetworkError) {
+                                recoveryFinalizeError = "Network error: ${finalizeResult.message}. Your pending update is securely staged. Tap to retry."
                             } else {
                                 AccountSecurityManager.clearPendingRecoveryUpdate(activity)
                                 AccountSecurityManager.invalidateRecoverySession(activity)
-                                recoveryFinalizeError = "Recovery authorization failed: ${result.message}. Please restart recovery."
+                                recoveryFinalizeError = "Recovery authorization failed: ${finalizeResult.message}. Please restart recovery."
                             }
                         }
                     }
@@ -567,37 +684,111 @@ fun ResetPinScreen(
                                         }
                                     }
 
-                                    if (emailErrorMessage != null) {
+                                    if (recoveryMode == RecoveryMode.FIREBASE) {
                                         Text(
-                                            text = emailErrorMessage ?: "",
-                                            fontSize = 12.sp,
-                                            color = LockeeRed
+                                            text = "Firebase Account Password",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = LockeeTextSecondaryDark
                                         )
-                                    }
 
-                                    CustomButton(
-                                        text = if (isSendingOtp) "Sending Code..." else if (otpSessionToken != null) "Resend Code" else "Send Verification Code",
-                                        onClick = handleSendOtp,
-                                        enabled = !isSendingOtp && resendCooldownSeconds == 0L,
-                                        isLoading = isSendingOtp,
-                                        containerColor = LockeePrimaryBlue,
-                                        contentColor = Color.White
-                                    )
-
-                                    if (resendCooldownSeconds > 0L) {
-                                        Text(
-                                            text = "Resend available in ${resendCooldownSeconds}s",
-                                            fontSize = 12.sp,
-                                            color = LockeeTextSecondaryDark,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.fillMaxWidth()
+                                        CustomTextField(
+                                            value = firebasePassword,
+                                            onValueChange = {
+                                                firebasePassword = it
+                                                firebasePasswordError = null
+                                            },
+                                            placeholder = "Enter your password",
+                                            leadingIcon = Icons.Default.Lock,
+                                            singleLine = true,
+                                            isError = firebasePasswordError != null,
+                                            errorMessage = firebasePasswordError,
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Password,
+                                                imeAction = ImeAction.Done
+                                            ),
+                                            keyboardActions = KeyboardActions(onDone = { handleFirebaseRecoveryAuth() }),
+                                            containerColor = Color(0x22FFFFFF)
                                         )
+
+                                        if (emailErrorMessage != null) {
+                                            Text(
+                                                text = emailErrorMessage ?: "",
+                                                fontSize = 12.sp,
+                                                color = LockeeRed
+                                            )
+                                        }
+
+                                        if (passwordResetSuccessMessage != null) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = Color(0x1A4CAF50),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = passwordResetSuccessMessage ?: "",
+                                                    fontSize = 12.sp,
+                                                    color = LockeeGreen,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(12.dp)
+                                                )
+                                            }
+                                        }
+
+                                        CustomButton(
+                                            text = if (isAuthenticatingFirebase) "Authorizing..." else "Authorize PIN Recovery",
+                                            onClick = handleFirebaseRecoveryAuth,
+                                            enabled = !isAuthenticatingFirebase && firebasePassword.isNotBlank(),
+                                            isLoading = isAuthenticatingFirebase,
+                                            containerColor = LockeePrimaryBlue,
+                                            contentColor = Color.White
+                                        )
+
+                                        TextButton(
+                                            onClick = handleSendPasswordReset,
+                                            enabled = !isSendingPasswordReset,
+                                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                                        ) {
+                                            Text(
+                                                text = if (isSendingPasswordReset) "Sending Reset Link..." else "Forgot Password? Send Reset Link",
+                                                color = LockeeTextSecondaryDark,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                    } else {
+                                        // Legacy OTP trigger
+                                        if (emailErrorMessage != null) {
+                                            Text(
+                                                text = emailErrorMessage ?: "",
+                                                fontSize = 12.sp,
+                                                color = LockeeRed
+                                            )
+                                        }
+
+                                        CustomButton(
+                                            text = if (isSendingOtp) "Sending Code..." else if (otpSessionToken != null) "Resend Code" else "Send Verification Code",
+                                            onClick = handleSendOtp,
+                                            enabled = !isSendingOtp && resendCooldownSeconds == 0L,
+                                            isLoading = isSendingOtp,
+                                            containerColor = LockeePrimaryBlue,
+                                            contentColor = Color.White
+                                        )
+
+                                        if (resendCooldownSeconds > 0L) {
+                                            Text(
+                                                text = "Resend available in ${resendCooldownSeconds}s",
+                                                fontSize = 12.sp,
+                                                color = LockeeTextSecondaryDark,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
                                     }
                                 }
                             }
 
-                            // OTP Input Card (Shown after dispatch)
-                            if (otpSessionToken != null) {
+                            // OTP Input Card (Shown after dispatch in legacy mode)
+                            if (recoveryMode == RecoveryMode.LEGACY_OTP && otpSessionToken != null) {
                                 Spacer(modifier = Modifier.height(18.dp))
 
                                 Card(

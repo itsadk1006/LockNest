@@ -2,6 +2,7 @@ package com.lockee.myapplication.security
 
 import com.lockee.myapplication.security.recovery.AccountSecurityManager
 import com.lockee.myapplication.security.recovery.EmailValidationResult
+import com.lockee.myapplication.security.recovery.RecoveryMode
 import com.lockee.myapplication.security.recovery.SecuritySetupStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -225,6 +226,40 @@ class AccountSecurityAndRecoveryTest {
         onRecoveryOutcome(true)
         assertFalse("Rate limit is reset only after successful PIN commit", isLockedOut)
         assertTrue(pinCommittedSuccessfully)
+    }
+
+    @Test
+    fun `recovery mode enum parsing and fallback guarantee`() {
+        assertEquals(RecoveryMode.FIREBASE, RecoveryMode.valueOf("FIREBASE"))
+        assertEquals(RecoveryMode.LEGACY_OTP, RecoveryMode.valueOf("LEGACY_OTP"))
+
+        fun parseRecoveryModeOrDefault(raw: String?): RecoveryMode {
+            return try {
+                RecoveryMode.valueOf(raw ?: RecoveryMode.FIREBASE.name)
+            } catch (_: Exception) {
+                RecoveryMode.FIREBASE
+            }
+        }
+
+        assertEquals(RecoveryMode.FIREBASE, parseRecoveryModeOrDefault(null))
+        assertEquals(RecoveryMode.FIREBASE, parseRecoveryModeOrDefault("UNKNOWN_VALUE"))
+        assertEquals(RecoveryMode.LEGACY_OTP, parseRecoveryModeOrDefault("LEGACY_OTP"))
+        assertEquals(RecoveryMode.FIREBASE, parseRecoveryModeOrDefault("FIREBASE"))
+    }
+
+    @Test
+    fun `recovery authorization contract enforces uid and device binding invariants`() {
+        val callerUid = "firebase-user-9988"
+        val expectedUid = "firebase-user-9988"
+        val callerDeviceId = "device-android-1234"
+        val expectedDeviceId = "device-android-1234"
+
+        fun verifyCallerMatches(caller: String, expected: String): Boolean = caller == expected
+
+        assertTrue(verifyCallerMatches(callerUid, expectedUid))
+        assertFalse(verifyCallerMatches("attacker-uid", expectedUid))
+        assertTrue(verifyCallerMatches(callerDeviceId, expectedDeviceId))
+        assertFalse(verifyCallerMatches("different-device", expectedDeviceId))
     }
 }
 

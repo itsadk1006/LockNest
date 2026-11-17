@@ -15,7 +15,7 @@ object RateLimitManager {
     private const val KEY_LOCKOUT_END_TIMESTAMP = "lockout_end_timestamp"
 
     private const val MAX_ATTEMPTS = 5
-    private const val LOCKOUT_DURATION_MS = 30000L
+    private const val LOCKOUT_DURATION_MS = 300000L // 5 minutes (300,000 ms)
 
     fun evaluateFailedAttempt(previousAttempts: Int, nowMs: Long): RateLimitDecision {
         val next = previousAttempts + 1

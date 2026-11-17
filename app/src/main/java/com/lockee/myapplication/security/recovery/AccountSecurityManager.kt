@@ -58,6 +58,8 @@ object AccountSecurityManager {
     private const val KEY_SETUP_COMPLETED = "security_setup_completed"
     private const val KEY_SETUP_STEP = "security_setup_current_step"
     private const val KEY_DEVICE_INSTALLATION_ID = "device_installation_id"
+    private const val KEY_RECOVERY_MODE = "security_recovery_mode"
+    private const val KEY_FIREBASE_UID = "firebase_user_uid"
 
     // Keystore-encrypted recovery token keys
     private const val KEY_ACTIVE_RECOVERY_TOKEN = "active_recovery_token" // Legacy plaintext key for migration
@@ -144,6 +146,41 @@ object AccountSecurityManager {
     fun setSetupStep(context: Context, step: SecuritySetupStep) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_SETUP_STEP, step.name).commit()
+    }
+
+    fun getRecoveryMode(context: Context): RecoveryMode {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val modeStr = prefs.getString(KEY_RECOVERY_MODE, RecoveryMode.FIREBASE.name)
+        return try {
+            RecoveryMode.valueOf(modeStr ?: RecoveryMode.FIREBASE.name)
+        } catch (_: Exception) {
+            RecoveryMode.FIREBASE
+        }
+    }
+
+    fun setRecoveryMode(context: Context, mode: RecoveryMode) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_RECOVERY_MODE, mode.name).commit()
+    }
+
+    fun getFirebaseUid(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_FIREBASE_UID, null)
+    }
+
+    fun saveFirebaseAccount(context: Context, uid: String, email: String, verified: Boolean): Boolean {
+        val validation = validateEmailFormat(email)
+        if (validation !is EmailValidationResult.Valid) {
+            return false
+        }
+        val cleanEmail = validation.normalizedEmail
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.edit()
+            .putString(KEY_FIREBASE_UID, uid)
+            .putString(KEY_RECOVERY_EMAIL, cleanEmail)
+            .putBoolean(KEY_EMAIL_VERIFIED, verified)
+            .putString(KEY_RECOVERY_MODE, RecoveryMode.FIREBASE.name)
+            .commit()
     }
 
     fun getRegisteredEmail(context: Context): String? {
