@@ -3,9 +3,7 @@
  * Validates: signature (RS256), issuer, audience, expiry, email_verified, and recent authentication
  */
 
-const cryptoObj = (typeof crypto !== "undefined" && crypto.subtle)
-  ? crypto
-  : (typeof require !== "undefined" ? require("crypto").webcrypto : null);
+const cryptoObj = globalThis.crypto;
 
 const GOOGLE_JWKS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 const MAX_AUTH_AGE_SECONDS = 600; // 10 minutes recent authentication requirement
@@ -22,16 +20,12 @@ function base64UrlDecode(str) {
   while (base64.length % 4 !== 0) {
     base64 += "=";
   }
-  if (typeof atob === "function") {
-    const raw = atob(base64);
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) {
-      bytes[i] = raw.charCodeAt(i);
-    }
-    return bytes;
-  } else {
-    return Buffer.from(base64, "base64");
+  const raw = globalThis.atob(base64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) {
+    bytes[i] = raw.charCodeAt(i);
   }
+  return bytes;
 }
 
 /**

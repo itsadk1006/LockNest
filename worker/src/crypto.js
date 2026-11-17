@@ -3,9 +3,7 @@
  * Compatible with Cloudflare Workers (Web Crypto) and Node.js >= 18
  */
 
-const cryptoObj = (typeof crypto !== "undefined" && crypto.subtle)
-  ? crypto
-  : (typeof require !== "undefined" ? require("crypto").webcrypto : null);
+const cryptoObj = globalThis.crypto;
 
 /**
  * Generates a cryptographically secure 6-digit numeric OTP ("000000" - "999999").
