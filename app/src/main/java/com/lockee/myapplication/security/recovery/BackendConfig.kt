@@ -9,6 +9,7 @@ object BackendConfig {
 
     private const val PREFS_NAME = "locknest_backend_prefs"
     private const val KEY_BASE_URL = "backend_base_url"
+    private const val KEY_WORKER_BASE_URL = "worker_recovery_base_url"
 
     // Default placeholder URL representing an unconfigured backend deployment
     const val DEFAULT_UNCONFIGURED_URL = ""
@@ -23,14 +24,33 @@ object BackendConfig {
         prefs.edit().putString(KEY_BASE_URL, url.trim()).commit()
     }
 
+    fun getWorkerBaseUrl(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val workerUrl = prefs.getString(KEY_WORKER_BASE_URL, null)
+        if (!workerUrl.isNullOrBlank()) {
+            return workerUrl
+        }
+        return getBaseUrl(context)
+    }
+
+    fun setWorkerBaseUrl(context: Context, url: String) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_WORKER_BASE_URL, url.trim()).commit()
+    }
+
     fun isConfigured(context: Context): Boolean {
         val url = getBaseUrl(context)
         return url.isNotBlank() && (url.startsWith("http://") || url.startsWith("https://"))
     }
 
+    fun isWorkerConfigured(context: Context): Boolean {
+        val url = getWorkerBaseUrl(context)
+        return url.isNotBlank() && (url.startsWith("http://") || url.startsWith("https://"))
+    }
+
     fun clearConfiguration(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().remove(KEY_BASE_URL).commit()
+        prefs.edit().remove(KEY_BASE_URL).remove(KEY_WORKER_BASE_URL).commit()
     }
 
     /**

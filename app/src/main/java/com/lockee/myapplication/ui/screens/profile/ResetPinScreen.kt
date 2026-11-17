@@ -42,7 +42,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.FirebaseAuth
 import com.lockee.myapplication.LockeeApp
-import com.lockee.myapplication.security.recovery.FirebaseRecoveryBackend
+import com.lockee.myapplication.security.recovery.WorkerRecoveryBackend
 import com.lockee.myapplication.security.recovery.RecoveryMode
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -59,6 +59,8 @@ import com.lockee.myapplication.security.recovery.BackendResult
 import com.lockee.myapplication.security.recovery.BackendStatus
 import com.lockee.myapplication.security.recovery.LockNestBackendProvider
 import com.lockee.myapplication.security.recovery.OtpPurpose
+import com.lockee.myapplication.security.recovery.OtpSession
+import com.lockee.myapplication.security.recovery.VerificationToken
 import com.lockee.myapplication.ui.components.AuthGradientContainer
 import com.lockee.myapplication.ui.components.CustomButton
 import com.lockee.myapplication.ui.components.CustomOutlinedButton
@@ -222,8 +224,24 @@ fun ResetPinScreen(
             } else {
                 isSendingOtp = true
                 coroutineScope.launch {
-                    val backend = LockNestBackendProvider.getBackend(activity)
-                    when (val result = backend.requestOtp(cleanEmail, OtpPurpose.PIN_RECOVERY, deviceId)) {
+                    val isWorkerMode = AccountSecurityManager.getRecoveryMode(activity) == RecoveryMode.FIREBASE
+                    val result = if (isWorkerMode) {
+                        when (val workerRes = WorkerRecoveryBackend.requestOtp(activity, deviceId)) {
+                            is BackendResult.Success -> BackendResult.Success(
+                                OtpSession(
+                                    sessionToken = workerRes.data.sessionToken,
+                                    expiresAtMs = System.currentTimeMillis() + (workerRes.data.expiresInSeconds * 1000L),
+                                    cooldownSeconds = workerRes.data.cooldownSeconds
+                                )
+                            )
+                            is BackendResult.Error -> workerRes
+                        }
+                    } else {
+                        val backend = LockNestBackendProvider.getBackend(activity)
+                        backend.requestOtp(cleanEmail, OtpPurpose.PIN_RECOVERY, deviceId)
+                    }
+
+                    when (result) {
                         is BackendResult.Success -> {
                             isSendingOtp = false
                             otpSessionToken = result.data.sessionToken
@@ -265,8 +283,24 @@ fun ResetPinScreen(
         } else {
             isVerifyingOtp = true
             coroutineScope.launch {
-                val backend = LockNestBackendProvider.getBackend(activity)
-                when (val result = backend.verifyOtp(targetEmail, enteredOtp.trim(), token, deviceId)) {
+                val isWorkerMode = AccountSecurityManager.getRecoveryMode(activity) == RecoveryMode.FIREBASE
+                val result = if (isWorkerMode) {
+                    when (val workerRes = WorkerRecoveryBackend.verifyOtp(activity, token, enteredOtp.trim(), deviceId)) {
+                        is BackendResult.Success -> BackendResult.Success(
+                            VerificationToken(
+                                recoveryToken = workerRes.data.recoveryToken,
+                                email = targetEmail,
+                                expiresAtMs = System.currentTimeMillis() + (workerRes.data.expiresInSeconds * 1000L)
+                            )
+                        )
+                        is BackendResult.Error -> workerRes
+                    }
+                } else {
+                    val backend = LockNestBackendProvider.getBackend(activity)
+                    backend.verifyOtp(targetEmail, enteredOtp.trim(), token, deviceId)
+                }
+
+                when (result) {
                     is BackendResult.Success -> {
                         isVerifyingOtp = false
                         // Backend issued single-use recovery token
@@ -325,22 +359,22 @@ fun ResetPinScreen(
                     }
 
                     val deviceId = AccountSecurityManager.getOrCreateDeviceId(activity)
-                    val authCall = FirebaseRecoveryBackend.authorizeMasterPinRecovery(deviceId)
+                    val reqCall = WorkerRecoveryBackend.requestOtp(activity, deviceId)
                     isAuthenticatingFirebase = false
 
-                    if (authCall.isSuccess) {
-                        val response = authCall.getOrThrow()
-                        val token = response.recoveryToken
-                        val expiresAt = System.currentTimeMillis() + (response.expiresInSeconds * 1000L)
-                        recoveryToken = token
-                        AccountSecurityManager.recordServerRecoveryToken(activity, token, expiresAt)
-
-                        recoveryStep = RecoveryStep.ENTER_NEW_PIN
-                        enteredPinDigits = ""
-                        candidateNewPin = ""
-                        pinErrorMessage = null
-                    } else {
-                        firebasePasswordError = authCall.exceptionOrNull()?.message ?: "Recovery authorization failed."
+                    when (reqCall) {
+                        is BackendResult.Success -> {
+                            otpSessionToken = reqCall.data.sessionToken
+                            otpExpiresAtMs = System.currentTimeMillis() + (reqCall.data.expiresInSeconds * 1000L)
+                            resendCooldownSeconds = reqCall.data.cooldownSeconds
+                            resendCount += 1
+                            failedOtpAttempts = 0
+                            enteredOtp = ""
+                            infoMessage = "Verification code dispatched via Resend to ${maskedRegisteredEmail ?: targetEmail}. Enter the 6-digit code below."
+                        }
+                        is BackendResult.Error -> {
+                            firebasePasswordError = reqCall.message
+                        }
                     }
                 } catch (e: Exception) {
                     isAuthenticatingFirebase = false
@@ -422,14 +456,13 @@ fun ResetPinScreen(
 
                     val isFirebase = AccountSecurityManager.getRecoveryMode(activity) == RecoveryMode.FIREBASE
                     val finalizeResult: BackendResult<Boolean> = if (isFirebase) {
-                        val backendCall = FirebaseRecoveryBackend.finalizeMasterPinRecovery(token, deviceId, idempotencyKey)
-                        if (backendCall.isSuccess) {
-                            BackendResult.Success(true)
-                        } else {
-                            BackendResult.Error(
-                                code = 500,
-                                message = backendCall.exceptionOrNull()?.message ?: "Recovery finalization failed",
-                                isNetworkError = false
+                        val backendCall = WorkerRecoveryBackend.completeRecovery(activity, token, deviceId, idempotencyKey)
+                        when (backendCall) {
+                            is BackendResult.Success -> BackendResult.Success(true)
+                            is BackendResult.Error -> BackendResult.Error(
+                                code = backendCall.code,
+                                message = backendCall.message,
+                                isNetworkError = backendCall.isNetworkError
                             )
                         }
                     } else {
@@ -736,9 +769,9 @@ fun ResetPinScreen(
                                         }
 
                                         CustomButton(
-                                            text = if (isAuthenticatingFirebase) "Authorizing..." else "Authorize PIN Recovery",
+                                            text = if (isAuthenticatingFirebase) "Authorizing & Sending Code..." else if (otpSessionToken != null) "Re-send Recovery Code" else "Send Recovery Code",
                                             onClick = handleFirebaseRecoveryAuth,
-                                            enabled = !isAuthenticatingFirebase && firebasePassword.isNotBlank(),
+                                            enabled = !isAuthenticatingFirebase && firebasePassword.isNotBlank() && resendCooldownSeconds == 0L,
                                             isLoading = isAuthenticatingFirebase,
                                             containerColor = LockeePrimaryBlue,
                                             contentColor = Color.White
@@ -787,8 +820,8 @@ fun ResetPinScreen(
                                 }
                             }
 
-                            // OTP Input Card (Shown after dispatch in legacy mode)
-                            if (recoveryMode == RecoveryMode.LEGACY_OTP && otpSessionToken != null) {
+                            // OTP Input Card (Shown after dispatch)
+                            if (otpSessionToken != null) {
                                 Spacer(modifier = Modifier.height(18.dp))
 
                                 Card(
